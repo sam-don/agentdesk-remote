@@ -8,6 +8,7 @@ import json
 import re
 from typing import Any
 
+from .act import ActError, run_act
 from .batch import BatchError, parse_batch
 from .child import ChildError, StdioChild
 from .config import Settings
@@ -114,6 +115,24 @@ class Bridge:
             )
             tools.append(
                 {
+                    "name": "act",
+                    "description": (
+                        "Run a local vision loop toward a goal. Needs "
+                        "AGENTDESK_REMOTE_VISION_URL. The remote agent supervises; "
+                        "this tool returns the micro-step log."
+                    ),
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "goal": {"type": "string"},
+                            "max_steps": {"type": "integer", "minimum": 1, "maximum": 20},
+                        },
+                        "required": ["goal"],
+                    },
+                }
+            )
+            tools.append(
+                {
                     "name": "elements",
                     "description": (
                         "List clickable elements from AT-SPI if a bus is reachable, "
@@ -140,6 +159,8 @@ class Bridge:
             return self._observe()
         if name == "elements":
             return self._elements()
+        if name == "act":
+            return self._act(args)
         want_shot = args.pop("screenshot", True)
         if want_shot is None:
             want_shot = True
@@ -223,6 +244,25 @@ class Bridge:
                 },
             ]
         }
+
+    def _act(self, args: dict) -> dict:
+        try:
+            report = run_act(
+                str(args.get("goal") or ""),
+                observe=self._observe,
+                execute=lambda tool, arguments: self._call_tool(
+                    {"name": tool, "arguments": arguments}
+                ),
+                max_steps=int(args.get("max_steps") or 8),
+            )
+        except (ActError, ValueError) as exc:
+            return _error(str(exc))
+        content = [{"type": "text", "text": json.dumps(report)}]
+        observed = self._observe()
+        content.extend(
+            item for item in observed.get("content") or [] if item.get("type") == "image"
+        )
+        return {"content": content}
 
     def _elements(self) -> dict:
         jpeg = None

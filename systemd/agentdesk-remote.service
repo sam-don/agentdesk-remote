@@ -1,0 +1,21 @@
+[Unit]
+Description=Authenticated Streamable HTTP MCP for the agentdesk sandbox
+Documentation=https://github.com/sam-don/agentdesk-remote
+Requires=agentdesk-mcp.service
+After=agentdesk-mcp.service
+
+[Service]
+Type=simple
+EnvironmentFile=-%t/agentdesk-remote/session.env
+Environment=AGENTDESK_REMOTE_TOKEN_FILE=%h/.config/agentdesk-remote/token
+Environment=AGENTDESK_REMOTE_BIND=127.0.0.1:8765
+Environment=AGENTDESK_REMOTE_ROLE=operator
+Environment=AGENTDESK_STOP_ON_EXIT=false
+Environment=AGENTDESK_CURSOR_GLIDE_MS=0
+Environment=AGENTDESK_SETTLE_MS=150
+ExecStart=%h/.local/bin/agentdesk-remote serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

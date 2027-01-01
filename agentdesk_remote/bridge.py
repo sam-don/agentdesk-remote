@@ -1,0 +1,266 @@
+"""MCP method proxy: JPEG, skip-screenshot, batch, and coordinate mapping."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import re
+from typing import Any
+
+from .batch import BatchError, parse_batch
+from .child import ChildError, StdioChild
+from .config import Settings
+from .coords import map_args_to_desktop, map_to_screenshot
+from .images import convert_to_jpeg, grim_jpeg, image_size, nested_wayland_display
+
+SCREENSHOT_PROP = {
+    "type": "boolean",
+    "description": "If false, omit the follow-up screenshot. Default true.",
+}
+
+BATCH_TOOL = {
+    "name": "batch",
+    "description": (
+        "Run several sandbox actions in order, then optionally take one screenshot. "
+        "Each item is {tool, arguments} or a bare computer action with an `action` field. "
+        "Coordinates are pixels in the latest screenshot."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "actions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 25,
+                "items": {"type": "object"},
+                "description": "Actions to run. Intermediate screenshots are omitted.",
+            },
+            "screenshot": {
+                "type": "boolean",
+                "description": "If true (default), return one screenshot after the last action.",
+            },
+        },
+        "required": ["actions"],
+    },
+}
+
+COORD_TEXT = re.compile(r"\[(-?\d+),\s*(-?\d+)\]")
+
+
+class Bridge:
+    def __init__(self, child: StdioChild, settings: Settings):
+        self.child = child
+        self.settings = settings
+        self.scale = settings.scale
+        self.screen_width = settings.screen_width
+        self.screen_height = settings.screen_height
+
+    def handle(self, method: str, params: dict | None) -> Any:
+        params = params or {}
+        if method == "initialize":
+            result = self.child.initialize(params.get("clientInfo") or {})
+            return self._rewrite_initialize(result)
+        if method == "ping":
+            return self.child.request("ping", {})
+        if method == "tools/list":
+            result = self.child.request("tools/list", params)
+            return self._rewrite_tools(result)
+        if method == "tools/call":
+            return self._call_tool(params)
+        return self.child.request(method, params)
+
+    def _rewrite_initialize(self, result: dict) -> dict:
+        rewritten = dict(result)
+        extra = (
+            "\nThis remote connector returns JPEG screenshots by default. "
+            "Coordinates are pixels in the latest screenshot. "
+            "Use the batch tool for several actions and one screenshot. "
+            "Pass screenshot=false on intermediate steps when you already know the next action.\n"
+        )
+        rewritten["instructions"] = (result.get("instructions") or "") + extra
+        info = dict(result.get("serverInfo") or {})
+        info["name"] = "agentdesk-remote"
+        rewritten["serverInfo"] = info
+        return rewritten
+
+    def _rewrite_tools(self, result: dict) -> dict:
+        tools = []
+        has_computer = False
+        for tool in result.get("tools") or []:
+            tool = copy.deepcopy(tool)
+            name = tool.get("name")
+            if name == "computer":
+                has_computer = True
+            schema = tool.setdefault("inputSchema", {"type": "object", "properties": {}})
+            props = schema.setdefault("properties", {})
+            if name in {"computer", "open", "windows", "desktop"}:
+                props.setdefault("screenshot", SCREENSHOT_PROP)
+            tools.append(tool)
+        if has_computer:
+            tools.append(copy.deepcopy(BATCH_TOOL))
+        return {"tools": tools}
+
+    def _call_tool(self, params: dict) -> dict:
+        name = params.get("name") or ""
+        args = dict(params.get("arguments") or {})
+        if name == "batch":
+            return self._call_batch(args)
+        want_shot = args.pop("screenshot", True)
+        if want_shot is None:
+            want_shot = True
+        if not isinstance(want_shot, bool):
+            return _error("screenshot must be true or false")
+        args = self._map_in(args)
+        if name == "computer" and args.get("action") == "screenshot":
+            captured = self._capture_jpeg()
+            if captured is not None:
+                return captured
+        try:
+            result = self.child.request("tools/call", {"name": name, "arguments": args})
+        except ChildError as exc:
+            return _error(str(exc))
+        return self._rewrite_result(result, want_screenshot=want_shot, action=args.get("action"))
+
+    def _call_batch(self, args: dict) -> dict:
+        try:
+            actions, want_shot = parse_batch(args)
+        except BatchError as exc:
+            return _error(str(exc))
+        notes = []
+        for index, item in enumerate(actions):
+            tool = item["tool"]
+            call_args = self._map_in(dict(item["arguments"]))
+            call_args.pop("screenshot", None)
+            try:
+                result = self.child.request("tools/call", {"name": tool, "arguments": call_args})
+            except ChildError as exc:
+                return _error(f"batch stopped at actions[{index}]: {exc}")
+            if result.get("isError"):
+                text = _content_text(result) or "action failed"
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": f"batch stopped at actions[{index}]: {text}",
+                        }
+                    ],
+                    "isError": True,
+                }
+            note = _content_text(result)
+            if note:
+                notes.append(note)
+        summary = "Batch:\n" + "\n".join(notes) if notes else "Batch done."
+        content: list[dict] = [{"type": "text", "text": summary}]
+        if want_shot:
+            shot = self._screenshot_content()
+            if shot is not None:
+                content.extend(shot)
+        return {"content": content}
+
+    def _screenshot_content(self) -> list[dict] | None:
+        captured = self._capture_jpeg()
+        if captured is not None:
+            return captured.get("content")
+        try:
+            result = self.child.request(
+                "tools/call", {"name": "computer", "arguments": {"action": "screenshot"}}
+            )
+        except ChildError:
+            return None
+        rewritten = self._rewrite_result(result, want_screenshot=True, action="screenshot")
+        return rewritten.get("content")
+
+    def _capture_jpeg(self) -> dict | None:
+        if self.settings.screenshot_format != "jpeg":
+            return None
+        display = nested_wayland_display()
+        if not display:
+            return None
+        try:
+            jpeg = grim_jpeg(
+                display,
+                quality=self.settings.jpeg_quality,
+                scale=self.scale,
+            )
+        except (RuntimeError, OSError):
+            return None
+        size = image_size(jpeg)
+        if size:
+            self.screen_width = int(round(size[0] / self.scale)) if self.scale else size[0]
+            self.screen_height = int(round(size[1] / self.scale)) if self.scale else size[1]
+        width = size[0] if size else int(round(self.screen_width * self.scale))
+        height = size[1] if size else int(round(self.screen_height * self.scale))
+        return {
+            "content": [
+                {"type": "text", "text": f"Screen {width}x{height}."},
+                {
+                    "type": "image",
+                    "data": base64.b64encode(jpeg).decode("ascii"),
+                    "mimeType": "image/jpeg",
+                },
+            ]
+        }
+
+    def _map_in(self, args: dict) -> dict:
+        if self.scale == 1.0:
+            return args
+        return map_args_to_desktop(args, self.scale, self.screen_width, self.screen_height)
+
+    def _rewrite_result(self, result: dict, want_screenshot: bool, action: str | None) -> dict:
+        content = []
+        for item in result.get("content") or []:
+            if item.get("type") == "image":
+                if not want_screenshot:
+                    continue
+                content.append(self._rewrite_image(item))
+                continue
+            if item.get("type") == "text" and action == "cursor_position" and self.scale != 1.0:
+                mapped = self._map_cursor_text(item.get("text") or "")
+                content.append({"type": "text", "text": mapped})
+                continue
+            content.append(item)
+        rewritten = dict(result)
+        rewritten["content"] = content
+        return rewritten
+
+    def _rewrite_image(self, item: dict) -> dict:
+        raw = base64.b64decode(item.get("data") or "")
+        size = image_size(raw)
+        if size and self.scale == 1.0:
+            self.screen_width, self.screen_height = size
+        if self.settings.screenshot_format != "jpeg":
+            return item
+        converted, out_mime = convert_to_jpeg(raw, self.settings.jpeg_quality, self.scale)
+        if self.scale != 1.0 and size:
+            self.screen_width, self.screen_height = size
+        return {
+            "type": "image",
+            "data": base64.b64encode(converted).decode("ascii"),
+            "mimeType": out_mime,
+        }
+
+    def _map_cursor_text(self, text: str) -> str:
+        def repl(match: re.Match[str]) -> str:
+            x, y = map_to_screenshot(
+                int(match.group(1)),
+                int(match.group(2)),
+                self.scale,
+                self.screen_width,
+                self.screen_height,
+            )
+            return f"[{x}, {y}]"
+
+        return COORD_TEXT.sub(repl, text)
+
+
+def _content_text(result: dict) -> str:
+    parts = [
+        item.get("text") or ""
+        for item in result.get("content") or []
+        if item.get("type") == "text"
+    ]
+    return " ".join(part for part in parts if part).strip()
+
+
+def _error(message: str) -> dict:
+    return {"content": [{"type": "text", "text": f"Error: {message}"}], "isError": True}

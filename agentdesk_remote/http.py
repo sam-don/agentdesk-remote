@@ -56,6 +56,10 @@ class McpHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         sys.stderr.write("agentdesk-remote: " + (fmt % args) + "\n")
 
+    def handle_one_request(self) -> None:
+        self._body_consumed = False
+        super().handle_one_request()
+
     def do_GET(self) -> None:  # noqa: N802
         path = _normalize(self.path)
         if path == "/login":
@@ -63,7 +67,7 @@ class McpHandler(BaseHTTPRequestHandler):
             return
         if path in {"/", "/index.html"}:
             if not self._authed():
-                self._redirect("/login")
+                self._redirect("login")
                 return
             self._static("index.html")
             return
@@ -128,6 +132,7 @@ class McpHandler(BaseHTTPRequestHandler):
                 self._json(400, {"ok": False, "error": str(exc)})
                 return
             self._json(200, snap)
+            self._drain_unread_body()
             return
         if not self._guard_mcp():
             return
@@ -194,6 +199,7 @@ class McpHandler(BaseHTTPRequestHandler):
 
     def _read_body(self) -> bytes | None:
         """Read a bounded request body. Sends 413/400 and returns None on refusal."""
+        self._body_consumed = True
         if self.headers.get("Transfer-Encoding"):
             self.close_connection = True
             self._json(411, {"error": "Content-Length required"})
@@ -412,7 +418,29 @@ class McpHandler(BaseHTTPRequestHandler):
             return False
         return self._same_origin_ok()
 
+    def _drain_unread_body(self) -> None:
+        """Discard a request body we will not handle, so keep-alive stays in sync."""
+        if getattr(self, "_body_consumed", False):
+            return
+        self._body_consumed = True
+        if self.command not in {"POST", "PUT", "PATCH"}:
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0 or length > MAX_BODY_BYTES or self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            return
+        remaining = length
+        while remaining > 0:
+            chunk = self.rfile.read(min(65536, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+
     def _unauthorized(self) -> None:
+        self._drain_unread_body()
         self.send_response(401)
         self.send_header("WWW-Authenticate", "Bearer")
         self.send_header("Content-Length", "0")
@@ -453,6 +481,8 @@ class McpHandler(BaseHTTPRequestHandler):
         }
 
     def _json(self, status: int, payload: dict, headers: dict[str, str] | None = None) -> None:
+        if status >= 400:
+            self._drain_unread_body()
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")

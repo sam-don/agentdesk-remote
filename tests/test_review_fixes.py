@@ -203,3 +203,52 @@ def test_audit_redacts_typed_text_and_nested_secrets(tmp_path):
     )
     text = path.read_text()
     assert "hunter2" not in text and '"k"' not in text and "pay" not in text
+
+
+def test_unread_body_does_not_desync_keepalive():
+    import socket
+    from urllib.parse import urlparse
+
+    with Server() as srv:
+        parsed = urlparse(srv.base)
+        body = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+        with socket.create_connection((parsed.hostname, parsed.port), timeout=5) as sock:
+            sock.sendall(
+                f"POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+                + body
+                + b"GET /login HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+            )
+            data = b""
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        statuses = [line for line in data.split(b"\r\n") if line.startswith(b"HTTP/")]
+        assert statuses[0].split()[1] == b"401", statuses
+        assert len(statuses) == 2 and statuses[1].split()[1] == b"200", statuses
+
+
+def test_login_redirect_is_relative():
+    with Server() as srv:
+        status, headers, _ = _req(srv.base + "/", headers={})
+        assert status == 302 and headers["Location"] == "login"
+
+
+def test_capture_follows_sandbox_start(monkeypatch):
+    import agentdesk_remote.capture as capture
+
+    monkeypatch.setattr(capture.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(capture, "nested_wayland_display", lambda *a, **k: None)
+    hub = CaptureHub(source=None)
+    hub.forced_source = False
+    hub.source_name = "synthetic"
+    hub._grab(0)
+    assert hub.source_name == "synthetic"
+    monkeypatch.setattr(capture, "nested_wayland_display", lambda *a, **k: "wayland-2")
+    monkeypatch.setattr(hub, "_grim", lambda: (b"\xff\xd8", 1280, 800, "grim"))
+    hub._grab(1)
+    assert hub.source_name == "grim"
+    monkeypatch.setattr(capture, "nested_wayland_display", lambda *a, **k: None)
+    hub._grab(2)
+    assert hub.source_name == "synthetic"

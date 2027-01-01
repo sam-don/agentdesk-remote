@@ -7,6 +7,7 @@ from .capture import CaptureHub
 from .config import Settings
 from .control import ControlPlane
 from .driver import FastDriver
+from .safety import SafetyGate
 
 
 class Runtime:
@@ -16,6 +17,7 @@ class Runtime:
         self.capture = capture or CaptureHub()
         self.control = ControlPlane(bridge)
         self.driver = FastDriver()
+        self.safety = SafetyGate()
         self.bridge.runtime = self
 
     def start(self) -> None:

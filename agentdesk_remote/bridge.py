@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from .act import ActError, run_act
+from .audit import write_event
 from .batch import BatchError, parse_batch
 from .child import ChildError, StdioChild
 from .config import Settings
@@ -115,6 +116,17 @@ class Bridge:
             )
             tools.append(
                 {
+                    "name": "confirm",
+                    "description": "Approve a held send, delete, or pay-like action by id.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"id": {"type": "string"}},
+                        "required": ["id"],
+                    },
+                }
+            )
+            tools.append(
+                {
                     "name": "act",
                     "description": (
                         "Run a local vision loop toward a goal. Needs "
@@ -151,8 +163,17 @@ class Bridge:
             blocked = self.runtime.control.agent_blocked()
         if blocked and name in {"computer", "open", "windows", "batch", "act"}:
             return _error(blocked)
+        if name == "confirm":
+            return self._confirm(args)
+        if self.runtime is not None and name != "confirm":
+            reason = self.runtime.safety.needs_confirm(name, args)
+            if reason and not args.pop("confirmed", False):
+                held = self.runtime.safety.hold(name, args, reason)
+                write_event("confirm_hold", {"tool": name, "reason": reason})
+                return held
         if self.runtime is not None:
             self.runtime.control.record(f"{name} {args.get('action') or ''}".strip())
+            write_event("tool", {"tool": name, "action": args.get("action")})
         if name == "batch":
             return self._call_batch(args)
         if name == "observe":
@@ -244,6 +265,17 @@ class Bridge:
                 },
             ]
         }
+
+    def _confirm(self, args: dict) -> dict:
+        if self.runtime is None:
+            return _error("safety gate is not running")
+        held = self.runtime.safety.pop(str(args.get("id") or ""))
+        if not held:
+            return _error("unknown or expired confirm id")
+        write_event("confirm", {"tool": held["tool"], "reason": held["reason"]})
+        arguments = dict(held["arguments"])
+        arguments["confirmed"] = True
+        return self._call_tool({"name": held["tool"], "arguments": arguments})
 
     def _act(self, args: dict) -> dict:
         try:

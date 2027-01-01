@@ -72,3 +72,23 @@ def authorize(header: str | None, expected: str) -> bool:
     if provided is None:
         return False
     return tokens_match(provided, expected)
+
+
+COOKIE_NAME = "agentdesk_remote"
+
+
+def cookie_token(header: str | None) -> str | None:
+    if not header:
+        return None
+    for part in header.split(";"):
+        name, _, value = part.strip().partition("=")
+        if name == COOKIE_NAME and value:
+            return value
+    return None
+
+
+def request_authorized(authorization: str | None, cookie: str | None, expected: str) -> bool:
+    if authorize(authorization, expected):
+        return True
+    provided = cookie_token(cookie)
+    return bool(provided) and tokens_match(provided, expected)

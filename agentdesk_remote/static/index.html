@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>agentdesk live</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <strong>agentdesk</strong>
+    <span id="status">connecting</span>
+  </header>
+  <section class="stage" id="stage">
+    <img id="feed" alt="Sandbox live view" src="stream.mjpeg">
+    <canvas id="overlay"></canvas>
+  </section>
+  <nav class="controls">
+    <button data-act="takeover">Take over</button>
+    <button data-act="release">Hand back</button>
+    <button data-act="pause">Pause</button>
+    <button data-act="resume">Resume</button>
+    <button data-act="show">Show</button>
+    <button data-act="hide">Hide</button>
+    <button data-act="stop" class="danger">Stop</button>
+  </nav>
+  <aside>
+    <h2>Action log</h2>
+    <ol id="log"></ol>
+  </aside>
+  <p class="hint">Esc Esc stops the agent. Moving onto the viewer can pause it.</p>
+  <script src="app.js"></script>
+</body>
+</html>

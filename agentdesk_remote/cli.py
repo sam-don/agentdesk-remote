@@ -16,6 +16,7 @@ from .bridge import Bridge
 from .child import StdioChild
 from .config import load_settings
 from .http import serve
+from .runtime import Runtime
 from .wayland import (
     WaylandDiscoveryError,
     apply_session_environment,
@@ -91,7 +92,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
     child.start()
     child.initialize()
     bridge = Bridge(child, settings)
-    httpd = serve(bridge, settings.host, settings.port, settings.token)
+    runtime = Runtime(settings, bridge)
+    runtime.start()
+    httpd = serve(bridge, settings.host, settings.port, settings.token, runtime)
 
     def stop(*_args: object) -> None:
         httpd.shutdown()
@@ -102,5 +105,6 @@ def cmd_serve(args: argparse.Namespace) -> int:
         httpd.serve_forever()
     finally:
         httpd.server_close()
+        runtime.stop()
         child.close()
     return 0

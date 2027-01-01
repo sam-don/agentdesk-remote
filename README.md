@@ -1,148 +1,163 @@
 # agentdesk-remote
 
-Authenticated remote MCP access to the [agentdesk](https://github.com/enricofranke/omarchy-computer-use) nested Hyprland sandbox.
+Live remote computer use for the [agentdesk](https://github.com/enricofranke/omarchy-computer-use) nested Hyprland sandbox.
 
-A remote assistant such as Grok Bot can drive the sandbox through one persistent Streamable HTTP `/mcp` session, instead of a new SSH login and `scp` for every click. The host desktop stays with the person at the laptop. The nested compositor still has its own seat, cursor, and windows.
+A remote assistant such as Grok Bot watches a live view of the sandbox and acts through a persistent MCP session. Sam can watch the same view on a phone, take over, or stop the agent with Esc Esc. The host desktop stays with the person at the laptop.
 
-This is a thin wrapper. It does not fork upstream. `agentdesk mcp --role operator` remains the desktop driver.
-
-The live viewer is at `/` on the local port, which Tailscale Serve publishes as `/agentdesk/`. Sign in with the same token. The stream is MJPEG so iPhone Safari can play it in an `<img>` tag.
+This project aims at the interaction model shown by OpenAI Skydive (December 2026): a live feed instead of screenshot-act-screenshot, fast interrupt, review before risky actions, and on-screen annotations. It is not Skydive, and it does not drive the real Hyprland session.
 
 ## Security model
 
-Read this before exposing the service.
+- **The sandbox isolates display and input only.** Apps inside it run as your user and can read and write your files.
+- **Default role is `operator`.** `open.command` stays denied. `admin` plus command launch is remote code execution as your user.
+- **Bearer token is required.** The server refuses to start without one. Comparison is constant-time. The token is never logged.
+- **Bind is loopback only.** Default `127.0.0.1:8765`.
+- **Tailnet only.** Use Tailscale Serve. Never Funnel.
+- **Same user as the Hyprland session.** Host session discovery reads `/run/user/$UID/hypr/*/hyprland.lock` and skips nested instances.
+- **T3 Code already owns `/` and `/mcp`.** Publish this service at `/agentdesk`.
+- **Confirm gates** hold send, delete, and pay-like actions until `confirm`.
+- **Audit log** at `~/.local/share/agentdesk-remote/audit.jsonl` redacts secrets.
 
-- **The sandbox isolates display and input only.** Apps inside it run as your user and can read and write your files. Browser profile isolation and a private D-Bus session reduce accidents. They are not a security boundary.
-- **Remote role is `operator`.** That role can click, type, open allowlisted-or-any URLs, and arrange windows. It cannot launch arbitrary commands through `open.command`. `admin` plus `open.command` is remote code execution as your user.
-- **Roles are guardrails, not a jail.** An agent with the keyboard permission can still type a URL. Anyone who can call this MCP port can operate the sandbox.
-- **Bearer token is required.** The server refuses to start if the token is missing. Comparison is constant-time. The token is read from `AGENTDESK_REMOTE_TOKEN` or `~/.config/agentdesk-remote/token` and is never logged.
-- **Bind is loopback only.** Default listen address is `127.0.0.1:8765`. The server refuses to start on `0.0.0.0` or any non-loopback address.
-- **Tailnet only.** Publish with Tailscale Serve. Do not use Funnel, a public tunnel, or an unauthenticated HTTP port.
-- **Same user as the Hyprland session.** The wrapper and `agentdesk` need the host Wayland socket. A second Unix user would not see that session without extra sharing, which is why network auth matters.
-- **T3 Code already owns `/` and `/mcp` on this laptop.** Serve this wrapper at `/agentdesk`. Do not replace those paths.
+## Architecture
 
-HTTP sessions come and go. The stdio child stays up, and `stop_on_exit` is false, so closing a connector does not tear the desktop down. Idle-stop inside agentdesk is left at its own default.
+```mermaid
+flowchart LR
+  grok[Grok Bot / remote MCP client]
+  phone[iPhone Safari viewer]
+  serve[Tailscale Serve /agentdesk]
+  http[agentdesk-remote HTTP]
+  child[agentdesk mcp --role operator]
+  nest[nested Hyprland sandbox]
+  grok --> serve
+  phone --> serve
+  serve --> http
+  http --> child
+  child --> nest
+  http --> nest
+```
 
-## Design choices
+Tailscale Serve strips the `/agentdesk` prefix, so the local server listens on `/`, `/mcp`, `/stream.mjpeg`, and `/observe`.
 
-### Bridge
+## Live view
 
-This repo uses a small Python bridge instead of `mcp-proxy` or `supergateway`.
+The supported stream is **MJPEG** (`/stream.mjpeg`) plus a latest-frame JPEG (`/frame.jpg`). iPhone Safari can show MJPEG in an `<img>` tag. SSE `/observe` carries frame, action, and annotation events.
 
-Those tools can turn a stdio MCP server into Streamable HTTP, and they would be enough for a dumb pipe. The lighter remote path also needs JPEG screenshots, optional scaling with click mapping, a `batch` tool, skip-screenshot, loopback refusal, and token checks that fail closed. Doing that in-process keeps one runtime (Python, already required by agentdesk), one persistent child, and no Node dependency. The HTTP side speaks MCP Streamable HTTP (`POST /mcp`, JSON responses, `Mcp-Session-Id`). `GET /mcp` returns 405 because this server does not offer a server-push SSE stream.
+Capture order:
 
-### Auth
+1. `grim -t jpeg` against the nested Wayland socket, when that socket exists.
+2. Synthetic frames for tests and benches when no sandbox is running.
 
-Static Bearer is the first shippable auth that Grok Bot can send as a connector header. Tailscale identity headers are not enough: Serve sets `Tailscale-User-Login` only for user-owned nodes, tagged nodes are common, and the header is spoofable unless the backend is localhost-only. OAuth like T3 Code would be a better long-term pairing UX and is left for later.
+**Not verified on the laptop from this build machine:**
 
-The token lives in the connector config, not in chat.
+- PipeWire capture of a nested Hyprland 0.57 output. `pw-cli` is absent here, and nested PipeWire export is compositor-specific.
+- `wf-recorder` against the nested socket.
+- WebRTC via aiortc or GStreamer. `/webrtc` returns 501 and points at MJPEG.
 
-## What the wrapper adds
+If those paths work on the laptop later, they can replace the grim loop. Until then, grim is the capture method agentdesk already uses successfully.
 
-Without forking upstream:
+Open the viewer at `https://<laptop>.<tailnet>.ts.net/agentdesk/`, sign in with the token, and use Take over, Hand back, Pause, Show, Hide, and Stop. Esc Esc stops the agent. A mouse entering the viewer pauses it.
 
-| Knob | How it is done here |
-|------|---------------------|
-| Persistent MCP child | One `agentdesk mcp --role operator` process, restarted on crash |
-| JPEG screenshots | Dedicated screenshots use `grim -t jpeg -q 75` on the nested socket when it is available. Other tool images are converted from the PNG agentdesk already returns. |
-| Optional scale | `AGENTDESK_REMOTE_SCALE` (0–1]. Clicks, drags, zoom regions, and `cursor_position` are mapped back to the 1280×800 desktop. |
-| Skip screenshot | `screenshot: false` on `computer`, `open`, `windows`, and `desktop`. The image is omitted from the tool result. |
-| `batch` | Several actions, intermediate images dropped, one screenshot at the end. |
-| Remote defaults | `cursor_glide_ms=0`, `settle_ms=150`, `stop_on_exit=false`, role `operator`. |
+## Speed
 
-A true skip of `grim` on intermediate actions, and a batch that settles once, are cleaner as small upstream patches. See [Proposed upstream PRs](#proposed-upstream-prs).
+The v0.1 path already keeps one `agentdesk mcp` child alive. This release adds:
 
-## Requirements
+- live `observe` so a client can act without requesting a screenshot
+- adaptive settle that waits for capture damage to stop
+- remote defaults `cursor_glide_ms=0` and `settle_ms=0`
+- an optional in-process driver if the upstream `agentdesk` package is importable, which keeps a persistent pointer
+- `elements` from AT-SPI when a bus is reachable, otherwise OCR if `tesseract` exists
 
-- The laptop already running Omarchy / Hyprland and [omarchy-computer-use](https://github.com/enricofranke/omarchy-computer-use) (`agentdesk` on `PATH` or in the usual plugin paths)
-- Python 3.11+
-- Optional: Pillow, ffmpeg, or ImageMagick for PNG→JPEG conversion when grim is not used
-- Tailscale, with Serve already used for T3 Code on this host
-- Run as the same user as the graphical session
+A private nested accessibility bus is **not** started automatically. Earlier nested D-Bus mistakes stole the host document portal.
 
-## Install
+### Benchmarks
 
-Installation is home-only. Do not use sudo.
+Measured on **agentfarm** with the synthetic capture source and the fake stdio server. These are **not** laptop Hyprland timings. The laptop was not reachable for this build.
+
+| Path | p50 | p95 | Label |
+|------|-----|-----|-------|
+| `GET /frame.jpg` + short settle | 61.13 ms | 91.38 ms | measured on agentfarm, synthetic frames |
+
+Re-run on the laptop after install:
+
+```bash
+python3 scripts/bench.py
+```
+
+Laptop grim capture and real click-to-frame latency are still unmeasured.
+
+## High-level `act(goal)`
+
+If `AGENTDESK_REMOTE_VISION_URL` points at an OpenAI-compatible `/chat/completions` endpoint, `act` runs a local vision loop and returns the micro-step log. The remote agent supervises. Without that URL the tool fails closed. The vision key is read from `AGENTDESK_REMOTE_VISION_KEY` and is never logged.
+
+## Tools
+
+| Tool | Role |
+|------|------|
+| `computer`, `open`, `windows`, `desktop` | Upstream sandbox tools, with JPEG, scale mapping, and `screenshot: false` |
+| `batch` | Several actions, one final frame |
+| `observe` | Latest live frame |
+| `elements` | AT-SPI or OCR click targets |
+| `act` | Optional local vision loop |
+| `annotate` | Circles, arrows, boxes, and labels on the viewer |
+| `confirm` | Approve a held risky action |
+
+## Install on the laptop
+
+Run as the Hyprland user. No sudo. Do this only after review.
 
 ```bash
 git clone https://github.com/sam-don/agentdesk-remote.git
 cd agentdesk-remote
+git checkout build/m5-launch
 ./scripts/install.sh
+tailscale serve --bg --set-path=/agentdesk http://127.0.0.1:8765
 ```
 
-The script:
+Do **not** run `tailscale funnel`. Do **not** replace Serve paths `/` or `/mcp`.
 
-1. Copies the package to `~/.local/share/agentdesk-remote`
-2. Installs `~/.local/bin/agentdesk-remote`
-3. Creates `~/.config/agentdesk-remote/token` (mode 600) if it does not exist
-4. Installs systemd `--user` units `agentdesk-mcp.service` and `agentdesk-remote.service`
-5. Enables and starts those units
-
-`agentdesk-mcp.service` discovers the host Hyprland session from `/run/user/$UID/hypr/*/hyprland.lock` and skips nested instances, including the agentdesk sandbox. That is the same lock-file scan the laptop SSH wrapper uses. `agentdesk-remote.service` then starts the HTTP server, which launches the persistent `agentdesk mcp --role operator` child.
-
-Check:
+Then:
 
 ```bash
 systemctl --user status agentdesk-mcp.service agentdesk-remote.service
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/mcp
-# 401 without a Bearer token is expected
 ```
 
-## Tailscale Serve
+`401` without a Bearer token is expected.
 
-T3 Code already serves `/` and `/mcp` on the laptop HTTPS name. Add a separate path:
-
-```bash
-tailscale serve --bg --set-path=/agentdesk http://127.0.0.1:8765
-```
-
-Do **not** run `tailscale funnel`. Funnel would put computer-use on the public internet.
-
-The remote MCP URL is then:
-
-```text
-https://<laptop>.<tailnet>.ts.net/agentdesk/mcp
-```
-
-Confirm T3 Code still answers at `https://<laptop>.<tailnet>.ts.net/mcp`.
-
-## Add as a remote MCP connector
-
-In Grok Bot, add a remote MCP connector:
+Add a remote MCP connector:
 
 - URL: `https://<laptop>.<tailnet>.ts.net/agentdesk/mcp`
-- Header: `Authorization: Bearer <token>`
+- Header: `Authorization: Bearer <token from ~/.config/agentdesk-remote/token>`
 
-Read the token on the laptop with `cat ~/.config/agentdesk-remote/token`. Put it in the connector, not in chat.
+Put the token in the connector, not in chat.
 
-The connector should then see `computer`, `open`, `windows`, `desktop`, and `batch`. Coordinates are pixels in the latest screenshot.
+## Screenshots and GIF placeholders
 
-## Configuration
+These assets are not recorded yet. Capture them on the laptop after install:
 
-| Variable | Default | Meaning |
-|----------|---------|---------|
-| `AGENTDESK_REMOTE_BIND` | `127.0.0.1:8765` | Listen address. Must be loopback. |
-| `AGENTDESK_REMOTE_TOKEN` | unset | Bearer token. Wins over the token file. |
-| `AGENTDESK_REMOTE_TOKEN_FILE` | `~/.config/agentdesk-remote/token` | Token file path. |
-| `AGENTDESK_REMOTE_ROLE` | `operator` | Role passed to `agentdesk mcp --role`. |
-| `AGENTDESK_REMOTE_COMMAND` | discovered `agentdesk mcp --role operator` | Override the stdio child command. |
-| `AGENTDESK_BIN` | discovered | Path to the `agentdesk` executable. |
-| `AGENTDESK_REMOTE_SCALE` | `1` | Screenshot scale in `(0, 1]`. |
-| `AGENTDESK_REMOTE_JPEG_QUALITY` | `75` | JPEG quality. |
-| `AGENTDESK_REMOTE_SETTLE_MS` | `150` | Remote settle default passed to agentdesk. |
-| `AGENTDESK_REMOTE_CURSOR_GLIDE_MS` | `0` | Remote cursor glide. `0` jumps. |
-| `AGENTDESK_REMOTE_SCREENSHOT_FORMAT` | `jpeg` | `jpeg` or `png`. |
+1. Viewer on iPhone Safari showing the nested desktop
+2. Action log overlay during a batch
+3. Take-over / blue-frame handoff
+4. Annotate circle guiding a click
+5. Confirm prompt before a send-like type
+6. Short GIF of live MJPEG while the agent clicks
 
-Rotate the token by writing a new value to the token file and restarting `agentdesk-remote.service`. Update the connector header at the same time.
+## Roadmap
+
+- Verify grim vs PipeWire vs wf-recorder on Hyprland 0.57
+- WebRTC if a nested capture path can feed it with lower latency than MJPEG
+- Private AT-SPI bus that cannot steal the host portal
+- OAuth pairing like T3 Code
+- Record the placeholder screenshots and GIF
 
 ## Proposed upstream PRs
 
-These belong in [enricofranke/omarchy-computer-use](https://github.com/enricofranke/omarchy-computer-use). They are not opened from this repo.
+Not opened from this repo:
 
-1. **JPEG screenshots in agentdesk itself.** `grim -t jpeg -q 75` avoids a PNG round-trip and a second encoder.
-2. **`screenshot: false` on computer actions.** Skipping the image in the wrapper still pays for the upstream PNG capture.
-3. **A `batch` action with one settle and one screenshot.** The wrapper can chain existing tools, but each action still waits `settle_ms`.
-4. **Keep PNG for `zoom`.** Small text can suffer in JPEG; zoom is the exception.
+1. Native JPEG screenshots in agentdesk
+2. `screenshot: false` so grim is skipped, not just omitted
+3. Upstream `batch` with one settle
+4. Keep PNG for `zoom`
 
 ## Development
 
@@ -151,13 +166,12 @@ python3 -m venv .venv
 .venv/bin/pip install ruff pytest pillow
 .venv/bin/ruff check .
 .venv/bin/pytest -q
+.venv/bin/python scripts/bench.py
 ```
-
-Tests cover auth, coordinate mapping, batch parsing, loopback refusal, Hyprland lock discovery, and an MCP smoke test against a fake stdio server.
 
 ## Credit
 
-The nested desktop, roles, and stdio MCP server come from [enricofranke/omarchy-computer-use](https://github.com/enricofranke/omarchy-computer-use) (MIT). This wrapper only adds remote transport, auth, and latency knobs.
+Nested desktop, roles, and stdio MCP: [enricofranke/omarchy-computer-use](https://github.com/enricofranke/omarchy-computer-use) (MIT). Interaction goals inspired by [OpenAI Skydive](https://openai.com/index/meet-skydive/).
 
 ## License
 

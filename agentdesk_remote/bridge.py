@@ -116,6 +116,25 @@ class Bridge:
             )
             tools.append(
                 {
+                    "name": "annotate",
+                    "description": (
+                        "Draw circles, arrows, boxes, or labels on the live viewer "
+                        "to guide the user. Pass shapes=[] to clear."
+                    ),
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "shapes": {
+                                "type": "array",
+                                "items": {"type": "object"},
+                            }
+                        },
+                        "required": ["shapes"],
+                    },
+                }
+            )
+            tools.append(
+                {
                     "name": "confirm",
                     "description": "Approve a held send, delete, or pay-like action by id.",
                     "inputSchema": {
@@ -165,6 +184,8 @@ class Bridge:
             return _error(blocked)
         if name == "confirm":
             return self._confirm(args)
+        if name == "annotate":
+            return self._annotate(args)
         if self.runtime is not None and name != "confirm":
             reason = self.runtime.safety.needs_confirm(name, args)
             if reason and not args.pop("confirmed", False):
@@ -265,6 +286,17 @@ class Bridge:
                 },
             ]
         }
+
+    def _annotate(self, args: dict) -> dict:
+        shapes = args.get("shapes")
+        if not isinstance(shapes, list):
+            return _error("annotate needs a shapes array")
+        if self.runtime is None:
+            return _error("viewer runtime is not running")
+        cleaned = [shape for shape in shapes if isinstance(shape, dict)]
+        self.runtime.control.set_annotations(cleaned)
+        write_event("annotate", {"count": len(cleaned)})
+        return {"content": [{"type": "text", "text": f"Annotated {len(cleaned)} shape(s)."}]}
 
     def _confirm(self, args: dict) -> dict:
         if self.runtime is None:

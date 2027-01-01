@@ -60,7 +60,9 @@ class CaptureHub:
     def __init__(self, fps: float = 8.0, source: str | None = None):
         self.fps = max(1.0, float(fps))
         self.probe = probe_backends()
-        self.source_name = source or os.environ.get("AGENTDESK_REMOTE_CAPTURE") or self.probe.chosen
+        forced = source or os.environ.get("AGENTDESK_REMOTE_CAPTURE")
+        self.forced_source = bool(forced)
+        self.source_name = forced or self.probe.chosen
         self._lock = threading.Lock()
         self._latest: Frame | None = None
         self._seq = 0
@@ -109,9 +111,11 @@ class CaptureHub:
             try:
                 jpeg, width, height, source = self._grab(tick)
             except Exception as exc:
-                self.backend_notes.append(str(exc))
+                note = str(exc)
+                if not self.backend_notes or self.backend_notes[-1] != note:
+                    self.backend_notes.append(note)
+                    del self.backend_notes[:-20]
                 jpeg, width, height, source = solid_jpeg(tick=tick), 320, 200, "synthetic"
-                self.source_name = "synthetic"
             self._seq += 1
             frame = Frame(
                 jpeg=jpeg,
@@ -129,6 +133,16 @@ class CaptureHub:
                 self._stop.wait(delay)
 
     def _grab(self, tick: int) -> tuple[bytes, int, int, str]:
+        # The sandbox may start after this service, or stop when idle. Follow it:
+        # use grim whenever the nested socket exists, otherwise synthetic frames.
+        if not self.forced_source and self.source_name in {"grim", "synthetic"}:
+            wanted = (
+                "grim"
+                if shutil.which("grim") and nested_wayland_display()
+                else "synthetic"
+            )
+            if wanted != self.source_name:
+                self.source_name = wanted
         if self.source_name == "grim":
             return self._grim()
         if self.source_name == "wf-recorder":

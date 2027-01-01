@@ -1,0 +1,12 @@
+[Unit]
+Description=Prepare the host Hyprland session environment for agentdesk MCP
+Documentation=https://github.com/sam-don/agentdesk-remote
+After=default.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%h/.local/bin/agentdesk-remote prepare
+
+[Install]
+WantedBy=default.target

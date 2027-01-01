@@ -6,6 +6,7 @@ from .bridge import Bridge
 from .capture import CaptureHub
 from .config import Settings
 from .control import ControlPlane
+from .driver import FastDriver
 
 
 class Runtime:
@@ -14,6 +15,7 @@ class Runtime:
         self.bridge = bridge
         self.capture = capture or CaptureHub()
         self.control = ControlPlane(bridge)
+        self.driver = FastDriver()
         self.bridge.runtime = self
 
     def start(self) -> None:
@@ -21,3 +23,4 @@ class Runtime:
 
     def stop(self) -> None:
         self.capture.stop()
+        self.driver.close()

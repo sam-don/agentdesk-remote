@@ -54,6 +54,7 @@ class Bridge:
         self.scale = settings.scale
         self.screen_width = settings.screen_width
         self.screen_height = settings.screen_height
+        self.runtime = None
 
     def handle(self, method: str, params: dict | None) -> Any:
         params = params or {}
@@ -103,6 +104,13 @@ class Bridge:
     def _call_tool(self, params: dict) -> dict:
         name = params.get("name") or ""
         args = dict(params.get("arguments") or {})
+        blocked = None
+        if self.runtime is not None:
+            blocked = self.runtime.control.agent_blocked()
+        if blocked and name in {"computer", "open", "windows", "batch", "act"}:
+            return _error(blocked)
+        if self.runtime is not None:
+            self.runtime.control.record(f"{name} {args.get('action') or ''}".strip())
         if name == "batch":
             return self._call_batch(args)
         want_shot = args.pop("screenshot", True)

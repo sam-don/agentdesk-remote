@@ -12,6 +12,7 @@ from agentdesk_remote.bridge import Bridge
 from agentdesk_remote.child import StdioChild
 from agentdesk_remote.config import Settings
 from agentdesk_remote.http import McpHttpServer
+from agentdesk_remote.runtime import Runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = ROOT / "tests" / "fake_stdio_server.py"
@@ -51,7 +52,9 @@ def test_mcp_smoke_against_fake_stdio_server():
     child.start()
     child.initialize()
     bridge = Bridge(child, settings)
-    httpd = McpHttpServer("127.0.0.1", 0, bridge, TOKEN)
+    runtime = Runtime(settings, bridge)
+    runtime.start()
+    httpd = McpHttpServer("127.0.0.1", 0, bridge, TOKEN, runtime)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     host, port = httpd.server_address[:2]
@@ -157,4 +160,5 @@ def test_mcp_smoke_against_fake_stdio_server():
     finally:
         httpd.shutdown()
         httpd.server_close()
+        runtime.stop()
         child.close()

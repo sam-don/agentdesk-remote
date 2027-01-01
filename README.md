@@ -6,6 +6,8 @@ A remote assistant such as Grok Bot can drive the sandbox through one persistent
 
 This is a thin wrapper. It does not fork upstream. `agentdesk mcp --role operator` remains the desktop driver.
 
+The live viewer is at `/` on the local port, which Tailscale Serve publishes as `/agentdesk/`. Sign in with the same token. The stream is MJPEG so iPhone Safari can play it in an `<img>` tag.
+
 ## Security model
 
 Read this before exposing the service.

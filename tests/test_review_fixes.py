@@ -232,7 +232,11 @@ def test_unread_body_does_not_desync_keepalive():
 def test_login_redirect_is_relative():
     with Server() as srv:
         status, headers, _ = _req(srv.base + "/", headers={})
-        assert status == 302 and headers["Location"] == "login"
+        assert status == 302 and headers["Location"] == "/login"
+        status, headers, _ = _req(
+            srv.base + "/agentdesk", headers={"Host": "macbook.tail5a8252.ts.net"}
+        )
+        assert status == 302 and headers["Location"] == "/agentdesk/login"
 
 
 def test_capture_follows_sandbox_start(monkeypatch):

@@ -67,7 +67,7 @@ class McpHandler(BaseHTTPRequestHandler):
             return
         if path in {"/", "/index.html"}:
             if not self._authed():
-                self._redirect("login")
+                self._redirect(self._external_prefix() + "/login")
                 return
             self._static("index.html")
             return
@@ -368,6 +368,10 @@ class McpHandler(BaseHTTPRequestHandler):
             return proto == "https"
         host = (self.headers.get("Host") or "").split(":")[0].lower()
         return host.endswith(".ts.net")
+
+    def _external_prefix(self) -> str:
+        """Path prefix the browser sees. Tailscale Serve strips /agentdesk before proxying."""
+        return "/agentdesk" if self._cookie_path() == "/agentdesk" else ""
 
     def _cookie_path(self) -> str:
         # Tailscale Serve strips /agentdesk before proxying, so also key on the tailnet host.

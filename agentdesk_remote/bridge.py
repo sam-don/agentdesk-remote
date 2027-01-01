@@ -73,7 +73,7 @@ class Bridge:
             return self._rewrite_tools(result)
         if method == "tools/call":
             return self._call_tool(params)
-        return self.child.request(method, params)
+        raise KeyError(method)
 
     def _rewrite_initialize(self, result: dict) -> dict:
         rewritten = dict(result)
@@ -112,6 +112,25 @@ class Bridge:
                         "Use this instead of asking for a screenshot after every action."
                     ),
                     "inputSchema": {"type": "object", "properties": {}},
+                }
+            )
+            tools.append(
+                {
+                    "name": "annotate",
+                    "description": (
+                        "Draw circles, arrows, boxes, or labels on the live viewer "
+                        "to guide the user. Pass shapes=[] to clear."
+                    ),
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "shapes": {
+                                "type": "array",
+                                "items": {"type": "object"},
+                            }
+                        },
+                        "required": ["shapes"],
+                    },
                 }
             )
             tools.append(
@@ -155,9 +174,11 @@ class Bridge:
             )
         return {"tools": tools}
 
-    def _call_tool(self, params: dict) -> dict:
+    def _call_tool(self, params: dict, *, approved: bool = False) -> dict:
         name = params.get("name") or ""
         args = dict(params.get("arguments") or {})
+        # Never trust approval flags that arrived over the wire.
+        args.pop("confirmed", None)
         blocked = None
         if self.runtime is not None:
             blocked = self.runtime.control.agent_blocked()
@@ -165,9 +186,11 @@ class Bridge:
             return _error(blocked)
         if name == "confirm":
             return self._confirm(args)
-        if self.runtime is not None and name != "confirm":
-            reason = self.runtime.safety.needs_confirm(name, args)
-            if reason and not args.pop("confirmed", False):
+        if name == "annotate":
+            return self._annotate(args)
+        if self.runtime is not None and name != "confirm" and not approved:
+            reason = self._needs_confirm(name, args)
+            if reason:
                 held = self.runtime.safety.hold(name, args, reason)
                 write_event("confirm_hold", {"tool": name, "reason": reason})
                 return held
@@ -206,6 +229,20 @@ class Bridge:
             rewritten["content"] = content or observed.get("content")
             return rewritten
         return self._rewrite_result(result, want_screenshot=want_shot, action=args.get("action"))
+
+    def _needs_confirm(self, name: str, args: dict) -> str | None:
+        safety = self.runtime.safety
+        if name == "batch":
+            try:
+                actions, _ = parse_batch(args)
+            except BatchError:
+                return None
+            for item in actions:
+                reason = safety.needs_confirm(item["tool"], item["arguments"])
+                if reason:
+                    return reason
+            return None
+        return safety.needs_confirm(name, args)
 
     def _call_batch(self, args: dict) -> dict:
         try:
@@ -266,6 +303,17 @@ class Bridge:
             ]
         }
 
+    def _annotate(self, args: dict) -> dict:
+        shapes = args.get("shapes")
+        if not isinstance(shapes, list):
+            return _error("annotate needs a shapes array")
+        if self.runtime is None:
+            return _error("viewer runtime is not running")
+        cleaned = [shape for shape in shapes if isinstance(shape, dict)]
+        self.runtime.control.set_annotations(cleaned)
+        write_event("annotate", {"count": len(cleaned)})
+        return {"content": [{"type": "text", "text": f"Annotated {len(cleaned)} shape(s)."}]}
+
     def _confirm(self, args: dict) -> dict:
         if self.runtime is None:
             return _error("safety gate is not running")
@@ -273,9 +321,9 @@ class Bridge:
         if not held:
             return _error("unknown or expired confirm id")
         write_event("confirm", {"tool": held["tool"], "reason": held["reason"]})
-        arguments = dict(held["arguments"])
-        arguments["confirmed"] = True
-        return self._call_tool({"name": held["tool"], "arguments": arguments})
+        return self._call_tool(
+            {"name": held["tool"], "arguments": dict(held["arguments"])}, approved=True
+        )
 
     def _act(self, args: dict) -> dict:
         try:

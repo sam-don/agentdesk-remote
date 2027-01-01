@@ -37,6 +37,16 @@ def load_token(
         env.get("AGENTDESK_REMOTE_TOKEN_FILE") or default_token_path()
     )
     try:
+        mode = path.stat().st_mode & 0o777
+    except FileNotFoundError:
+        mode = 0
+    except OSError as exc:
+        raise AuthError(f"cannot stat token file {path}: {exc}") from exc
+    if mode & 0o077:
+        raise AuthError(
+            f"token file {path} is readable by other users (mode {mode:o}); run chmod 600 on it"
+        )
+    try:
         token = path.read_text(encoding="utf-8").strip()
     except FileNotFoundError as exc:
         raise AuthError(

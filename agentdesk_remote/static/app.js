@@ -11,7 +11,10 @@ function addLog(text) {
 }
 
 async function control(action) {
-  const response = await fetch("control/" + action, { method: "POST" });
+  const response = await fetch("control/" + action, {
+    method: "POST",
+    headers: { "X-Agentdesk-Viewer": "1" },
+  });
   const body = await response.json().catch(() => ({}));
   addLog(action + (body.ok ? "" : " failed"));
   statusEl.textContent = body.state || action;

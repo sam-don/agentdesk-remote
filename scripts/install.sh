@@ -69,7 +69,10 @@ echo "  tailscale serve --bg --set-path=/agentdesk http://127.0.0.1:8765"
 echo
 echo "Remote MCP URL:"
 echo "  https://<laptop>.<tailnet>.ts.net/agentdesk/mcp"
+echo "Live viewer:"
+echo "  https://<laptop>.<tailnet>.ts.net/agentdesk/"
 echo "Send header:"
 echo "  Authorization: Bearer <contents of ${TOKEN_FILE}>"
 echo
 echo "Token file (do not paste into chat): ${TOKEN_FILE}"
+echo "Never run tailscale funnel."

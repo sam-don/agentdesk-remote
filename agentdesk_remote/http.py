@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from .auth import COOKIE_NAME, request_authorized, tokens_match
+from .auth import COOKIE_NAME, authorize, request_authorized, tokens_match
 from .bind import require_loopback
 from .bridge import Bridge
 from .child import ChildError
@@ -20,6 +20,9 @@ PROTOCOL_VERSION = "2025-06-18"
 ALLOWED_VERSIONS = {"2025-06-18", "2025-03-26", "2024-11-05"}
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 PUBLIC_PATHS = {"/login"}
+MAX_BODY_BYTES = 1_048_576
+VIEWER_HEADER = "X-Agentdesk-Viewer"
+
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -65,6 +68,10 @@ class McpHandler(BaseHTTPRequestHandler):
             self._static("index.html")
             return
         if path in {"/app.css", "/app.js"}:
+            # The viewer assets are harmless, but keep every non-login route behind auth.
+            if not self._authed() and path == "/app.js":
+                self._unauthorized()
+                return
             self._static(path.lstrip("/"))
             return
         if not self._guard_api(path):
@@ -111,6 +118,9 @@ class McpHandler(BaseHTTPRequestHandler):
             if not self._authed():
                 self._unauthorized()
                 return
+            if not self._csrf_ok():
+                self._json(403, {"ok": False, "error": "cross-site request refused"})
+                return
             action = path.split("/", 2)[-1]
             try:
                 snap = self._runtime().control.apply(action)
@@ -121,8 +131,9 @@ class McpHandler(BaseHTTPRequestHandler):
             return
         if not self._guard_mcp():
             return
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length else b""
+        raw = self._read_body()
+        if raw is None:
+            return
         try:
             message = json.loads(raw.decode("utf-8") or "null")
         except ValueError:
@@ -181,19 +192,40 @@ class McpHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _read_body(self) -> bytes | None:
+        """Read a bounded request body. Sends 413/400 and returns None on refusal."""
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            self._json(411, {"error": "Content-Length required"})
+            return None
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0:
+            self.close_connection = True
+            self._json(400, {"error": "invalid Content-Length"})
+            return None
+        if length > MAX_BODY_BYTES:
+            self.close_connection = True
+            self._json(413, {"error": "request body too large"})
+            return None
+        return self.rfile.read(length) if length else b""
+
     def _login(self) -> None:
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length).decode("utf-8") if length else ""
-        token = (parse_qs(raw).get("token") or [""])[0]
+        if not self._same_origin_ok():
+            self._json(403, {"error": "cross-site login refused"})
+            return
+        raw = self._read_body()
+        if raw is None:
+            return
+        token = (parse_qs(raw.decode("utf-8", errors="replace")).get("token") or [""])[0]
         if not tokens_match(token, self.server.token):
             self._unauthorized()
             return
         self.send_response(303)
         self.send_header("Location", "./")
-        self.send_header(
-            "Set-Cookie",
-            f"{COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/",
-        )
+        self.send_header("Set-Cookie", self._session_cookie(token))
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -320,6 +352,65 @@ class McpHandler(BaseHTTPRequestHandler):
             self.headers.get("Cookie"),
             self.server.token,
         )
+
+    def _bearer_authed(self) -> bool:
+        return authorize(self.headers.get("Authorization"), self.server.token)
+
+    def _https(self) -> bool:
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        if proto:
+            return proto == "https"
+        host = (self.headers.get("Host") or "").split(":")[0].lower()
+        return host.endswith(".ts.net")
+
+    def _cookie_path(self) -> str:
+        # Tailscale Serve strips /agentdesk before proxying, so also key on the tailnet host.
+        raw = urlparse(self.path).path or "/"
+        host = (self.headers.get("Host") or "").split(":")[0].lower()
+        if raw == "/agentdesk" or raw.startswith("/agentdesk/") or host.endswith(".ts.net"):
+            return "/agentdesk"
+        return "/"
+
+    def _session_cookie(self, token: str) -> str:
+        parts = [
+            f"{COOKIE_NAME}={token}",
+            "HttpOnly",
+            "SameSite=Strict",
+            f"Path={self._cookie_path()}",
+        ]
+        if self._https():
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _same_origin_ok(self) -> bool:
+        """Reject browser requests that another site initiated."""
+        site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        if site and site not in {"same-origin", "none"}:
+            return False
+        origin = self.headers.get("Origin")
+        if origin:
+            if not _origin_allowed(origin):
+                return False
+            origin_host = (urlparse(origin).hostname or "").lower()
+            host = (self.headers.get("Host") or "").lower()
+            if host.startswith("["):
+                host = host[1 : host.find("]")]
+            else:
+                host = host.split(":")[0]
+            if origin_host != host:
+                return False
+        return True
+
+    def _csrf_ok(self) -> bool:
+        """Cookie-authenticated viewer POSTs need a same-origin custom header.
+
+        Bearer clients are not driven by a browser cookie, so they skip this.
+        """
+        if self._bearer_authed():
+            return True
+        if self.headers.get(VIEWER_HEADER) != "1":
+            return False
+        return self._same_origin_ok()
 
     def _unauthorized(self) -> None:
         self.send_response(401)

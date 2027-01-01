@@ -46,6 +46,7 @@ def test_load_token_from_env_wins(tmp_path: Path):
 def test_load_token_from_file(tmp_path: Path):
     path = tmp_path / "token"
     path.write_text("file-token\n", encoding="utf-8")
+    path.chmod(0o600)
     assert load_token({}, path) == "file-token"
 
 

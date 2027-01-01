@@ -13,6 +13,10 @@ class ActError(RuntimeError):
     pass
 
 
+# act drives the sandbox only; it cannot confirm held actions or call wrapper tools.
+ACT_TOOLS = {"computer", "open", "windows", "desktop"}
+
+
 def vision_config(environ: dict[str, str] | None = None) -> dict[str, str]:
     env = os.environ if environ is None else environ
     return {
@@ -48,6 +52,8 @@ def run_act(
             steps.append({"step": index, "decision": decision, "done": True})
             break
         tool = decision.get("tool") or "computer"
+        if tool not in ACT_TOOLS:
+            raise ActError(f"vision endpoint chose a tool act may not run: {tool!r}")
         arguments = decision.get("arguments") or {
             key: value for key, value in decision.items() if key not in {"tool", "done", "reason"}
         }

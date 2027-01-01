@@ -73,7 +73,7 @@ class Bridge:
             return self._rewrite_tools(result)
         if method == "tools/call":
             return self._call_tool(params)
-        return self.child.request(method, params)
+        raise KeyError(method)
 
     def _rewrite_initialize(self, result: dict) -> dict:
         rewritten = dict(result)
@@ -174,9 +174,11 @@ class Bridge:
             )
         return {"tools": tools}
 
-    def _call_tool(self, params: dict) -> dict:
+    def _call_tool(self, params: dict, *, approved: bool = False) -> dict:
         name = params.get("name") or ""
         args = dict(params.get("arguments") or {})
+        # Never trust approval flags that arrived over the wire.
+        args.pop("confirmed", None)
         blocked = None
         if self.runtime is not None:
             blocked = self.runtime.control.agent_blocked()
@@ -186,9 +188,9 @@ class Bridge:
             return self._confirm(args)
         if name == "annotate":
             return self._annotate(args)
-        if self.runtime is not None and name != "confirm":
-            reason = self.runtime.safety.needs_confirm(name, args)
-            if reason and not args.pop("confirmed", False):
+        if self.runtime is not None and name != "confirm" and not approved:
+            reason = self._needs_confirm(name, args)
+            if reason:
                 held = self.runtime.safety.hold(name, args, reason)
                 write_event("confirm_hold", {"tool": name, "reason": reason})
                 return held
@@ -227,6 +229,20 @@ class Bridge:
             rewritten["content"] = content or observed.get("content")
             return rewritten
         return self._rewrite_result(result, want_screenshot=want_shot, action=args.get("action"))
+
+    def _needs_confirm(self, name: str, args: dict) -> str | None:
+        safety = self.runtime.safety
+        if name == "batch":
+            try:
+                actions, _ = parse_batch(args)
+            except BatchError:
+                return None
+            for item in actions:
+                reason = safety.needs_confirm(item["tool"], item["arguments"])
+                if reason:
+                    return reason
+            return None
+        return safety.needs_confirm(name, args)
 
     def _call_batch(self, args: dict) -> dict:
         try:
@@ -305,9 +321,9 @@ class Bridge:
         if not held:
             return _error("unknown or expired confirm id")
         write_event("confirm", {"tool": held["tool"], "reason": held["reason"]})
-        arguments = dict(held["arguments"])
-        arguments["confirmed"] = True
-        return self._call_tool({"name": held["tool"], "arguments": arguments})
+        return self._call_tool(
+            {"name": held["tool"], "arguments": dict(held["arguments"])}, approved=True
+        )
 
     def _act(self, args: dict) -> dict:
         try:

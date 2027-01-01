@@ -8,6 +8,7 @@ back to tesseract OCR on the latest JPEG.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -15,7 +16,12 @@ from pathlib import Path
 
 
 def list_elements(jpeg: bytes | None = None) -> dict:
-    atspi = _atspi_elements()
+    # The session accessibility bus belongs to the host desktop, not the sandbox,
+    # so AT-SPI stays off unless the operator opts in explicitly.
+    if os.environ.get("AGENTDESK_REMOTE_ATSPI") == "1":
+        atspi = _atspi_elements()
+    else:
+        atspi = {"source": "atspi", "elements": [], "reason": "AT-SPI disabled (host bus)"}
     if atspi["elements"]:
         return atspi
     ocr = _ocr_elements(jpeg) if jpeg else {"source": "ocr", "elements": [], "reason": "no frame"}

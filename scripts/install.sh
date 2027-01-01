@@ -59,6 +59,9 @@ install -m 644 "${ROOT}/systemd/agentdesk-remote.service" "${SYSTEMD_DIR}/agentd
 
 systemctl --user daemon-reload
 systemctl --user enable --now agentdesk-mcp.service agentdesk-remote.service
+# enable --now does not restart a service that is already running, so upgrades
+# would keep serving the old code.
+systemctl --user restart agentdesk-mcp.service agentdesk-remote.service
 
 echo
 echo "agentdesk-remote is installed for user $(id -un)."

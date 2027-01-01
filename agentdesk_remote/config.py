@@ -107,7 +107,7 @@ def load_settings(
         scale=scale,
         screen_width=int(env.get("AGENTDESK_REMOTE_WIDTH", str(DEFAULT_WIDTH))),
         screen_height=int(env.get("AGENTDESK_REMOTE_HEIGHT", str(DEFAULT_HEIGHT))),
-        settle_ms=int(env.get("AGENTDESK_REMOTE_SETTLE_MS", "150")),
+        settle_ms=int(env.get("AGENTDESK_REMOTE_SETTLE_MS", "0")),
         cursor_glide_ms=int(env.get("AGENTDESK_REMOTE_CURSOR_GLIDE_MS", "0")),
         stop_on_exit=False,
         screenshot_format=env.get("AGENTDESK_REMOTE_SCREENSHOT_FORMAT", "jpeg"),

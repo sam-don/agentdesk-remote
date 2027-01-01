@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import json
 import re
 from typing import Any
 
@@ -11,7 +12,9 @@ from .batch import BatchError, parse_batch
 from .child import ChildError, StdioChild
 from .config import Settings
 from .coords import map_args_to_desktop, map_to_screenshot
+from .elements import list_elements
 from .images import convert_to_jpeg, grim_jpeg, image_size, nested_wayland_display
+from .settle import wait_until_settled
 
 SCREENSHOT_PROP = {
     "type": "boolean",
@@ -99,6 +102,26 @@ class Bridge:
             tools.append(tool)
         if has_computer:
             tools.append(copy.deepcopy(BATCH_TOOL))
+            tools.append(
+                {
+                    "name": "observe",
+                    "description": (
+                        "Return the latest live frame and whether the sandbox changed. "
+                        "Use this instead of asking for a screenshot after every action."
+                    ),
+                    "inputSchema": {"type": "object", "properties": {}},
+                }
+            )
+            tools.append(
+                {
+                    "name": "elements",
+                    "description": (
+                        "List clickable elements from AT-SPI if a bus is reachable, "
+                        "otherwise OCR the latest frame. Click the returned click point."
+                    ),
+                    "inputSchema": {"type": "object", "properties": {}},
+                }
+            )
         return {"tools": tools}
 
     def _call_tool(self, params: dict) -> dict:
@@ -113,6 +136,10 @@ class Bridge:
             self.runtime.control.record(f"{name} {args.get('action') or ''}".strip())
         if name == "batch":
             return self._call_batch(args)
+        if name == "observe":
+            return self._observe()
+        if name == "elements":
+            return self._elements()
         want_shot = args.pop("screenshot", True)
         if want_shot is None:
             want_shot = True
@@ -127,6 +154,15 @@ class Bridge:
             result = self.child.request("tools/call", {"name": name, "arguments": args})
         except ChildError as exc:
             return _error(str(exc))
+        if want_shot and self.runtime is not None:
+            wait_until_settled(self.runtime.capture)
+            observed = self._observe()
+            text = _content_text(result)
+            content = [{"type": "text", "text": text}] if text else []
+            content.extend(observed.get("content") or [])
+            rewritten = dict(result)
+            rewritten["content"] = content or observed.get("content")
+            return rewritten
         return self._rewrite_result(result, want_screenshot=want_shot, action=args.get("action"))
 
     def _call_batch(self, args: dict) -> dict:
@@ -164,6 +200,36 @@ class Bridge:
             if shot is not None:
                 content.extend(shot)
         return {"content": content}
+
+    def _observe(self) -> dict:
+        if self.runtime is None:
+            return _error("live capture is not running")
+        frame = self.runtime.capture.latest()
+        if frame is None:
+            return _error("no frame yet")
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": (
+                        f"Frame {frame.seq} {frame.width}x{frame.height} "
+                        f"from {frame.source}."
+                    ),
+                },
+                {
+                    "type": "image",
+                    "data": base64.b64encode(frame.jpeg).decode("ascii"),
+                    "mimeType": "image/jpeg",
+                },
+            ]
+        }
+
+    def _elements(self) -> dict:
+        jpeg = None
+        if self.runtime is not None and self.runtime.capture.latest():
+            jpeg = self.runtime.capture.latest().jpeg
+        payload = list_elements(jpeg)
+        return {"content": [{"type": "text", "text": json.dumps(payload)}]}
 
     def _screenshot_content(self) -> list[dict] | None:
         captured = self._capture_jpeg()

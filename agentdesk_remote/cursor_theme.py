@@ -367,6 +367,36 @@ def _sync_startup_theme(theme: str, env: dict[str, str]) -> None:
         logging.getLogger(__name__).warning("Could not update the sandbox startup cursor")
 
 
+def _fresh_theme_name(theme: str, env: dict[str, str]) -> str:
+    """Alternate between two aliases because Hyprland caches cursor themes by name."""
+    if theme == UPSTREAM_THEME:
+        return theme
+    state = store_root(env) / "cursor-refresh"
+    try:
+        previous = state.read_text(encoding="utf-8").strip()
+    except OSError:
+        previous = ""
+    alias = "AgentDesk-refresh-1" if previous == "AgentDesk-refresh-0" else "AgentDesk-refresh-0"
+    source = sandbox_icons_dir(env) / theme
+    if not (source / "cursors" / "default").is_file():
+        return theme
+    data = (source / "cursors" / "default").read_bytes()
+    wanted = hashlib.sha1(data).hexdigest()[:12]
+    for icons in icon_search_dirs(env):
+        alias_dir = icons / alias
+        stamp = alias_dir / "cursors" / ".fingerprint"
+        if (
+            stamp.is_file()
+            and (alias_dir / "cursors" / "default").is_file()
+            and stamp.read_text(encoding="utf-8").strip() == wanted
+        ):
+            continue
+        _write_theme(alias_dir, alias, data, wanted)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(alias + "\n", encoding="utf-8")
+    return alias
+
+
 def apply_identity_cursor(
     identity: Identity | None,
     *,
@@ -413,6 +443,10 @@ def apply_identity_cursor(
     else:
         theme = FALLBACK_THEME if ensure_fallback_theme(env) is not None else UPSTREAM_THEME
     size = cursor_size(env)
+    # Switch through an alias with the same image so Hyprland reloads changed content.
+    fresh = _fresh_theme_name(theme, env)
+    if fresh != theme:
+        _setcursor_nested(signature, fresh, size, env)
     ok, detail = _setcursor_nested(signature, theme, size, env)
     result["applied"] = ok
     result["live"] = ok

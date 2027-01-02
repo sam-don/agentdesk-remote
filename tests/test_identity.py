@@ -90,17 +90,18 @@ def test_avatar_magic_bytes_reject_svg_and_oversize():
         detect_raster_kind(b"GIF89a" + b"\x00" * 20)
 
 
-def test_svg_contains_name_and_avatar_data_uri(data_home: Path):
+def test_svg_contains_only_avatar_pin(data_home: Path):
     png = process_avatar(make_png(16, 16, (200, 40, 40)))
     identity = Identity(name="The Don", slug="the-don", avatar_png=png)
     markup = svg("#ff7a1a", identity)
-    assert "The Don" in markup
+    assert "The Don" not in markup
+    assert "<text" not in markup
     assert "data:image/png;base64," in markup
     assert base64.b64encode(png).decode("ascii") in markup
     assert theme_name_for(identity) == "AgentDesk-id-the-don"
-    escaped = svg("#ff7a1a", Identity(name="A&B", slug="a-b"))
-    assert "A&amp;B" in escaped
-    assert "<A&B>" not in escaped
+    escaped = svg("#ff7a1a", Identity(name="<", slug="bot"))
+    assert "&lt;</text>" in escaped
+    assert "><</text>" not in escaped
 
 
 def test_identity_store_roundtrip(data_home: Path):

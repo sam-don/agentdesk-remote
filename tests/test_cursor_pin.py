@@ -39,7 +39,7 @@ def test_pin_replaces_arrow_and_clips_avatar_to_circle():
     assert clip is not None
     assert 22 <= ct.PIN_RADIUS * 2 <= 24
     texts = [t.text for t in root.findall(".//svg:text", NS)]
-    assert texts == ["The Don"]
+    assert texts == []
     pin = root.find(".//svg:path[@id='pin']", NS)
     assert pin is not None
     assert pin.attrib["fill"] == "#ffffff"
@@ -47,9 +47,9 @@ def test_pin_replaces_arrow_and_clips_avatar_to_circle():
 
 def test_no_avatar_and_fallback_show_initials():
     halo = ET.fromstring(ct.svg("#0a0a0a", Identity("HaloBox", "halobox")))
-    assert [t.text for t in halo.findall(".//svg:text", NS)] == ["HaloBox", "HB"]
+    assert [t.text for t in halo.findall(".//svg:text", NS)] == ["HB"]
     fallback = ET.fromstring(ct.fallback_svg())
-    assert [t.text for t in fallback.findall(".//svg:text", NS)] == ["Grok Bot", "G"]
+    assert [t.text for t in fallback.findall(".//svg:text", NS)] == ["G"]
     assert fallback.find(".//svg:image", NS) is None
     assert ct.initials("The Don") == "TD"
     assert ct.initials("Realyze") == "R"

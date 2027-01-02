@@ -100,6 +100,31 @@ If `AGENTDESK_REMOTE_VISION_URL` points at an OpenAI-compatible `/chat/completio
 | `act` | Optional local vision loop |
 | `annotate` | Circles, arrows, boxes, and labels on the viewer |
 | `confirm` | Approve a held risky action |
+| `identity` | Set, get, or clear the bot name and avatar on the cursor |
+
+## Bot identity
+
+Several assistants can share the sandbox one at a time. The nested cursor, viewer header, and action log show the active bot (`The Don: click 600,142`) instead of the global agentdesk `label`.
+
+Identity is stored on the laptop under `~/.local/share/agentdesk-remote/identities/<slug>/` and stays until it is changed or cleared. A connector can declare its name with the `X-Agent-Name` header on `/mcp`. The avatar is set once through the `identity` tool or the CLI.
+
+The cursor is an accent arrow plus a pill with a circular avatar and the name. agentdesk-remote writes a per-identity XCursor theme into the sandbox icon path and runs `hyprctl --instance <nested> setcursor <theme> <size>` against the nested Hyprland socket only. The host session cursor is left alone, and the nested desktop does not need a restart.
+
+```bash
+# On the laptop, including over SSH:
+agentdesk-remote identity set --name "The Don" --avatar /path/to/avatar.png
+agentdesk-remote identity show
+agentdesk-remote identity apply
+agentdesk-remote identity clear
+```
+
+MCP (after initialize, with the Bearer token):
+
+```json
+{"name": "identity", "arguments": {"action": "set", "name": "The Don", "avatar_base64": "<png-or-jpeg-or-webp>"}}
+```
+
+Names are sanitised and capped at 24 characters. Avatars must be PNG, JPEG, or WebP, at most 256 KB, checked by magic bytes. SVG is rejected.
 
 ## Install on the laptop
 
@@ -141,6 +166,7 @@ These assets are not recorded yet. Capture them on the laptop after install:
 4. Annotate circle guiding a click
 5. Confirm prompt before a send-like type
 6. Short GIF of live MJPEG while the agent clicks
+7. Nested cursor and viewer header showing a bot identity (name + circular avatar)
 
 ## Roadmap
 

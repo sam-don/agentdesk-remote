@@ -15,6 +15,8 @@ from .child import ChildError, StdioChild
 from .config import Settings
 from .coords import map_args_to_desktop, map_to_screenshot
 from .elements import list_elements
+from .identity import IdentityError, format_action, load_current
+from .identity_ops import IDENTITY_TOOL, apply_current, handle_tool
 from .images import convert_to_jpeg, grim_jpeg, image_size, nested_wayland_display
 from .settle import wait_until_settled
 
@@ -172,6 +174,8 @@ class Bridge:
                     "inputSchema": {"type": "object", "properties": {}},
                 }
             )
+        if not any(tool.get("name") == "identity" for tool in tools):
+            tools.append(copy.deepcopy(IDENTITY_TOOL))
         return {"tools": tools}
 
     def _call_tool(self, params: dict, *, approved: bool = False) -> dict:
@@ -188,6 +192,12 @@ class Bridge:
             return self._confirm(args)
         if name == "annotate":
             return self._annotate(args)
+        if name == "identity":
+            return self._identity(args)
+        try:
+            apply_current()
+        except Exception:
+            pass
         if self.runtime is not None and name != "confirm" and not approved:
             reason = self._needs_confirm(name, args)
             if reason:
@@ -195,7 +205,7 @@ class Bridge:
                 write_event("confirm_hold", {"tool": name, "reason": reason})
                 return held
         if self.runtime is not None:
-            self.runtime.control.record(f"{name} {args.get('action') or ''}".strip())
+            self.runtime.control.record(format_action(load_current(), name, args))
             write_event("tool", {"tool": name, "action": args.get("action")})
         if name == "batch":
             return self._call_batch(args)
@@ -302,6 +312,17 @@ class Bridge:
                 },
             ]
         }
+
+    def _identity(self, args: dict) -> dict:
+        try:
+            result = handle_tool(args)
+        except IdentityError as exc:
+            return _error(str(exc))
+        if self.runtime is not None:
+            identity = load_current()
+            label = identity.name if identity else "cleared"
+            self.runtime.control.record(f"identity {label}")
+        return result
 
     def _annotate(self, args: dict) -> dict:
         shapes = args.get("shapes")

@@ -16,6 +16,8 @@ from .bridge import Bridge
 from .child import StdioChild
 from .config import load_settings
 from .http import serve
+from .identity import IdentityError, load_avatar_file
+from .identity_ops import apply_current, clear_identity, set_identity, snapshot
 from .runtime import Runtime
 from .wayland import (
     WaylandDiscoveryError,
@@ -49,11 +51,25 @@ def main(argv: list[str] | None = None) -> int:
         help="destination env file (default $XDG_RUNTIME_DIR/agentdesk-remote/session.env)",
     )
 
+    ident = sub.add_parser("identity", help="set, show, clear, or apply the bot cursor identity")
+    ident_sub = ident.add_subparsers(dest="identity_cmd", required=True)
+    ident_set = ident_sub.add_parser("set", help="store a name and optional avatar")
+    ident_set.add_argument("--name", required=True, help="display name, at most 24 characters")
+    ident_set.add_argument("--avatar", help="PNG, JPEG, or WebP file, at most 256 KB")
+    ident_sub.add_parser("show", help="print the current identity as JSON")
+    ident_sub.add_parser("clear", help="clear the current identity and restore the default cursor")
+    ident_sub.add_parser(
+        "apply",
+        help="apply the stored identity to the nested sandbox cursor (SSH wrapper helper)",
+    )
+
     args = parser.parse_args(argv)
     try:
         if args.cmd == "discover":
             print(json.dumps(session_environment(), indent=2))
             return 0
+        if args.cmd == "identity":
+            return cmd_identity(args)
         if args.cmd == "prepare":
             runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
             env_file = (
@@ -66,10 +82,28 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "serve":
             return cmd_serve(args)
-    except (AuthError, BindError, WaylandDiscoveryError, ValueError) as exc:
+    except (AuthError, BindError, IdentityError, WaylandDiscoveryError, ValueError) as exc:
         print(f"agentdesk-remote: {exc}", file=sys.stderr)
         return 1
     raise AssertionError(args.cmd)
+
+
+def cmd_identity(args: argparse.Namespace) -> int:
+    if args.identity_cmd == "show":
+        print(json.dumps(snapshot(include_avatar=False), indent=2))
+        return 0
+    if args.identity_cmd == "clear":
+        print(json.dumps(clear_identity(), indent=2))
+        return 0
+    if args.identity_cmd == "apply":
+        print(json.dumps(apply_current(force=True), indent=2))
+        return 0
+    if args.identity_cmd == "set":
+        avatar_bytes = load_avatar_file(args.avatar) if args.avatar else None
+        result = set_identity(name=args.name, avatar_bytes=avatar_bytes)
+        print(json.dumps(result, indent=2))
+        return 0
+    raise AssertionError(args.identity_cmd)
 
 
 def cmd_serve(args: argparse.Namespace) -> int:

@@ -108,7 +108,7 @@ Several assistants can share the sandbox one at a time. The nested cursor, viewe
 
 Identity is stored on the laptop under `~/.local/share/agentdesk-remote/identities/<slug>/` and stays until it is changed or cleared. A connector can declare its name with the `X-Agent-Name` header on `/mcp`. The avatar is set once through the `identity` tool or the CLI.
 
-The cursor is an accent arrow plus a pill with a circular avatar and the name. agentdesk-remote writes a per-identity XCursor theme into the sandbox icon path and runs `hyprctl --instance <nested> setcursor <theme> <size>` against the nested Hyprland socket only. The host session cursor is left alone, and the nested desktop does not need a restart.
+The cursor is a map pin: a circle filled with the bot's avatar (or its initials when there is no avatar), with a point toward the top-left. The tip is the click hotspot. The name is on a pill tucked under the pin, to its lower right. With no identity set, the pin shows a white G and the label "Grok Bot". agentdesk-remote writes a per-identity XCursor theme into the sandbox icon path and runs `hyprctl --instance <nested> setcursor <theme> <size>` against the nested Hyprland socket only. The host session cursor is left alone, and the nested desktop does not need a restart.
 
 ```bash
 # On the laptop, including over SSH:

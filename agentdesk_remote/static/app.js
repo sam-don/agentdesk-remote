@@ -1,8 +1,35 @@
 const statusEl = document.getElementById("status");
+const identityEl = document.getElementById("identity");
+const identityNameEl = document.getElementById("identity-name");
+const identityAvatarEl = document.getElementById("identity-avatar");
 const logEl = document.getElementById("log");
 const stage = document.getElementById("stage");
 const overlay = document.getElementById("overlay");
 let lastEsc = 0;
+let lastAvatar = "";
+
+function showIdentity(identity) {
+  const name = identity && identity.name;
+  if (!name) {
+    identityEl.hidden = true;
+    identityNameEl.textContent = "";
+    identityAvatarEl.removeAttribute("src");
+    lastAvatar = "";
+    return;
+  }
+  identityEl.hidden = false;
+  identityNameEl.textContent = name;
+  const avatar = identity.avatar_png_base64 || "";
+  if (avatar && avatar !== lastAvatar) {
+    identityAvatarEl.src = "data:image/png;base64," + avatar;
+    identityAvatarEl.hidden = false;
+    lastAvatar = avatar;
+  } else if (!avatar) {
+    identityAvatarEl.hidden = true;
+    identityAvatarEl.removeAttribute("src");
+    lastAvatar = "";
+  }
+}
 
 function addLog(text) {
   const item = document.createElement("li");
@@ -68,6 +95,7 @@ events.onmessage = (event) => {
   const data = JSON.parse(event.data);
   if (data.type === "status") statusEl.textContent = data.state;
   if (data.type === "action") addLog(data.text);
+  if (data.type === "identity") showIdentity(data.identity);
   if (data.type === "annotate") draw(data.shapes);
 };
 events.onerror = () => { statusEl.textContent = "stream retry"; };

@@ -14,6 +14,8 @@ from .auth import COOKIE_NAME, authorize, request_authorized, tokens_match
 from .bind import require_loopback
 from .bridge import Bridge
 from .child import ChildError
+from .identity import IdentityError, load_current, sanitise_name
+from .identity_ops import declare_name
 from .runtime import Runtime
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -22,6 +24,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 PUBLIC_PATHS = {"/login"}
 MAX_BODY_BYTES = 1_048_576
 VIEWER_HEADER = "X-Agentdesk-Viewer"
+AGENT_NAME_HEADER = "X-Agent-Name"
 
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -95,6 +98,12 @@ class McpHandler(BaseHTTPRequestHandler):
         if path == "/status":
             self._json(200, self._runtime().control.snapshot() | {"capture": self._capture_info()})
             return
+        if path == "/identity":
+            self._json(200, self._runtime().identity_snapshot(include_avatar=True))
+            return
+        if path == "/identity/avatar.png":
+            self._identity_avatar()
+            return
         if path == "/annotations":
             self._json(200, {"shapes": self._runtime().control.annotations})
             return
@@ -136,6 +145,7 @@ class McpHandler(BaseHTTPRequestHandler):
             return
         if not self._guard_mcp():
             return
+        self._apply_agent_name_header()
         raw = self._read_body()
         if raw is None:
             return
@@ -300,6 +310,8 @@ class McpHandler(BaseHTTPRequestHandler):
                     last_log = len(snap["log"])
                     self._sse({"type": "action", "text": snap["log"][0]["text"]})
                     self._sse({"type": "status", "state": snap["state"]})
+                identity = snap.get("identity") or {}
+                self._sse({"type": "identity", "identity": identity})
                 self._sse({"type": "annotate", "shapes": snap["annotations"]})
                 import time
 
@@ -469,6 +481,35 @@ class McpHandler(BaseHTTPRequestHandler):
             self._json(400, {"error": f"unsupported MCP-Protocol-Version {version}"})
             return False
         return True
+
+    def _apply_agent_name_header(self) -> None:
+        raw = self.headers.get(AGENT_NAME_HEADER)
+        if not raw:
+            return
+        try:
+            name = sanitise_name(raw)
+        except IdentityError:
+            return
+        current = load_current()
+        if current is not None and current.name == name:
+            return
+        try:
+            declare_name(name)
+        except IdentityError:
+            return
+
+    def _identity_avatar(self) -> None:
+        identity = load_current()
+        if identity is None or not identity.avatar_png:
+            self._json(404, {"error": "no avatar"})
+            return
+        data = identity.avatar_png
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _runtime(self) -> Runtime:
         if self.server.runtime is None:

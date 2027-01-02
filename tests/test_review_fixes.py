@@ -80,6 +80,8 @@ def test_every_route_requires_auth():
             "/observe",
             "/status",
             "/annotations",
+            "/identity",
+            "/identity/avatar.png",
             "/webrtc",
             "/agentdesk/mcp",
             "/agentdesk/frame.jpg",

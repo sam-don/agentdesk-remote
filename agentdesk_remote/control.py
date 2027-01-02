@@ -6,6 +6,8 @@ import threading
 import time
 from collections import deque
 
+from .identity_ops import snapshot as identity_snapshot
+
 
 class ControlPlane:
     def __init__(self, bridge=None):
@@ -20,7 +22,7 @@ class ControlPlane:
 
     def snapshot(self) -> dict:
         with self._lock:
-            return {
+            payload = {
                 "paused": self.paused,
                 "stopped": self.stopped,
                 "controller": self.controller,
@@ -28,6 +30,8 @@ class ControlPlane:
                 "annotations": list(self.annotations),
                 "log": list(self.log),
             }
+        payload["identity"] = identity_snapshot(include_avatar=True)
+        return payload
 
     def record(self, text: str) -> None:
         with self._lock:

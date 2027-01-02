@@ -1,11 +1,12 @@
 :root {
   color-scheme: dark;
-  --bg: #11131a;
-  --card: #1b1e29;
-  --fg: #eef1f7;
-  --muted: #9aa3b5;
-  --accent: #ff7a1a;
-  --danger: #e35d6a;
+  --bg: #0a0a0a;
+  --card: #141414;
+  --fg: #ffffff;
+  --muted: #9a9a9a;
+  --accent: #ffffff;
+  --danger: #7f1d1d;
+  --line: #2a2a2a;
   --safe: env(safe-area-inset-bottom, 0px);
 }
 * { box-sizing: border-box; }
@@ -21,15 +22,16 @@ header { display: flex; justify-content: space-between; align-items: center; gap
 .stage img, .stage canvas { display: block; width: 100%; height: auto; }
 .stage canvas { position: absolute; inset: 0; pointer-events: none; }
 .controls { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; padding-bottom: calc(12px + var(--safe)); }
-button { min-height: 44px; border: 0; border-radius: 10px; background: var(--card); color: var(--fg); font-size: 16px; }
-button.danger { background: var(--danger); }
+button { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); font-size: 16px; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.danger { background: var(--danger); border-color: #ffffff; color: #ffffff; }
 aside { background: var(--card); margin: 0 12px 16px; border-radius: 12px; }
 #log { margin: 0; padding-left: 18px; max-height: 180px; overflow: auto; color: var(--muted); }
 .hint { color: var(--muted); font-size: 13px; }
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
 .card { width: min(420px, 100%); background: var(--card); padding: 24px; border-radius: 16px; }
-.card input { width: 100%; margin: 8px 0 16px; min-height: 44px; border-radius: 10px; border: 0; padding: 0 12px; }
-.card button { width: 100%; background: var(--accent); color: #111; font-weight: 650; }
+.card input { width: 100%; margin: 8px 0 16px; min-height: 44px; border-radius: 10px; border: 1px solid var(--line); padding: 0 12px; background: var(--bg); color: var(--fg); }
+.card button { width: 100%; background: var(--accent); color: #0a0a0a; border-color: var(--accent); font-weight: 650; }
 @media (min-width: 800px) {
   body { display: grid; grid-template-columns: 1fr 280px; grid-template-rows: auto 1fr auto auto; }
   header, .controls, .hint { grid-column: 1 / -1; }

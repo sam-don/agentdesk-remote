@@ -68,25 +68,49 @@ function draw(shapes) {
   overlay.height = img.clientHeight;
   const ctx = overlay.getContext("2d");
   ctx.clearRect(0, 0, overlay.width, overlay.height);
-  ctx.strokeStyle = "#ff7a1a";
-  ctx.fillStyle = "#ff7a1a";
-  ctx.lineWidth = 3;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  const sx = overlay.width / 1280;
+  const sy = overlay.height / 800;
+  // White stroke over a ~2px black outer stroke, so marks read on light and dark pages.
+  const passes = [
+    { color: "#000000", width: 7 },
+    { color: "#ffffff", width: 3 },
+  ];
   (shapes || []).forEach((shape) => {
-    const x = (shape.x || 0) * overlay.width / 1280;
-    const y = (shape.y || 0) * overlay.height / 800;
-    if (shape.kind === "circle") {
+    const x = (shape.x || 0) * sx;
+    const y = (shape.y || 0) * sy;
+    passes.forEach((pass) => {
+      ctx.strokeStyle = pass.color;
+      ctx.lineWidth = pass.width;
       ctx.beginPath();
-      ctx.arc(x, y, (shape.r || 24) * overlay.width / 1280, 0, Math.PI * 2);
+      if (shape.kind === "circle") {
+        ctx.arc(x, y, (shape.r || 24) * sx, 0, Math.PI * 2);
+      } else if (shape.kind === "arrow") {
+        const x2 = (shape.x2 || 0) * sx;
+        const y2 = (shape.y2 || 0) * sy;
+        const angle = Math.atan2(y2 - y, x2 - x);
+        const head = 14;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x2, y2);
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+      } else {
+        ctx.rect(x, y, (shape.w || 40) * sx, (shape.h || 24) * sy);
+      }
       ctx.stroke();
-    } else if (shape.kind === "arrow") {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo((shape.x2 || 0) * overlay.width / 1280, (shape.y2 || 0) * overlay.height / 800);
-      ctx.stroke();
-    } else {
-      ctx.strokeRect(x, y, (shape.w || 40) * overlay.width / 1280, (shape.h || 24) * overlay.height / 800);
-    }
-    if (shape.label) ctx.fillText(shape.label, x, y - 6);
+      if (shape.label) {
+        ctx.font = "600 14px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.lineWidth = pass.width - 1;
+        ctx.strokeText(shape.label, x, y - 6);
+        if (pass.color === "#ffffff") {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(shape.label, x, y - 6);
+        }
+      }
+    });
   });
 }
 

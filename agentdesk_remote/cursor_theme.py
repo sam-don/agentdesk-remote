@@ -26,7 +26,7 @@ from .wayland import list_instances, nested_signatures, runtime_dir
 
 THEME_PREFIX = "AgentDesk-id-"
 UPSTREAM_THEME = "AgentDesk"
-DEFAULT_ACCENT = "#ff7a1a"
+DEFAULT_ACCENT = "#0a0a0a"  # Grok Bot monochrome: near-black fill, white outline and text
 DEFAULT_SIZE = 32
 NOMINAL_SIZES = (24, 32, 48, 64)
 HOT_X, HOT_Y = 5.5, 3.2
@@ -208,7 +208,8 @@ def ensure_identity_theme(
     accent: str | None = None,
 ) -> Path | None:
     env = os.environ if environ is None else environ
-    accent = accent or cursor_accent(env)
+    # The identity cursor uses the fixed monochrome palette, not upstream's accent.
+    accent = DEFAULT_ACCENT
     name = theme_name_for(identity)
     wanted = _theme_fingerprint(identity, accent)
     written = None
@@ -289,7 +290,7 @@ def preview_svg(identity: Identity, out_path: str | Path, accent: str | None = N
 
 def _theme_fingerprint(identity: Identity, accent: str) -> str:
     digest = hashlib.sha1()
-    digest.update(b"cursor-v1|")
+    digest.update(b"cursor-v2|")
     digest.update(accent.lower().encode("ascii", "ignore"))
     digest.update(b"|")
     digest.update(fingerprint(identity).encode("ascii"))

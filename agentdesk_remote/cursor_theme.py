@@ -1,7 +1,7 @@
-"""Identity cursor: SVG name tag, XCursor theme, live nested Hyprland switch.
+"""Identity cursor: SVG avatar pin, XCursor theme, live nested Hyprland switch.
 
 Upstream agentdesk builds one global AgentDesk theme and sets XCURSOR_THEME
-when the nested compositor starts, so a label change needs a restart. This
+when the nested compositor starts. This
 module writes a per-identity theme into paths already on that compositor's
 XCURSOR_PATH and asks only the nested instance to reload the cursor.
 """
@@ -11,18 +11,21 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import math
 import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
 import tempfile
 import zlib
+from dataclasses import replace
 from pathlib import Path
 
-from .identity import Identity, data_home, fingerprint, store_root
+from .identity import MAX_AVATAR_BYTES, Identity, data_home, fingerprint, process_avatar, store_root
 from .wayland import list_instances, nested_signatures, runtime_dir
 
 THEME_PREFIX = "AgentDesk-id-"
@@ -94,9 +97,7 @@ def _escape(text: str) -> str:
 
 
 def svg(accent: str, identity: Identity, *, mark: str | None = None) -> str:
-    """Avatar pin plus a name pill. Avatar is a circular PNG embedded as a data URI."""
-    label = identity.name.strip()
-    safe = _escape(label)
+    """Avatar pin only. Avatar is a circular PNG embedded as a data URI."""
     avatar = identity.avatar_png
     inner = PIN_RADIUS - OUTLINE
     font = "Inter, 'Noto Sans', 'DejaVu Sans', sans-serif"
@@ -114,20 +115,8 @@ def svg(accent: str, identity: Identity, *, mark: str | None = None) -> str:
             f'fill="#ffffff">{letters}</text>'
         )
 
-    text_width = 5.9 * len(label)
-    pill_x = round(PIN_CX + 2)
-    pill_y = round(PIN_CY + 6)
-    pill_width = text_width + 23 if label else 0
-    width = math.ceil(max(PIN_CX + PIN_RADIUS + 4, pill_x + pill_width + 4 if label else 0))
-    height = math.ceil(max(PIN_CY + PIN_RADIUS + 4, pill_y + 15 + 4 if label else 0))
-    pill = ""
-    if label:
-        pill = f"""
-    <rect x="{pill_x}" y="{pill_y}" width="{pill_width:.1f}" height="15" rx="7.5"
-          fill="{accent}" stroke="#ffffff" stroke-width="1.4"/>
-    <text x="{pill_x + 15:.1f}" y="{pill_y + 10.6:.1f}" font-family="{font}"
-          font-size="10" font-weight="700" fill="#ffffff"
-          textLength="{text_width:.1f}" lengthAdjust="spacingAndGlyphs">{safe}</text>"""
+    width = math.ceil(PIN_CX + PIN_RADIUS + 4)
+    height = math.ceil(PIN_CY + PIN_RADIUS + 4)
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"
      viewBox="0 0 {width} {height}">
   <defs>
@@ -141,7 +130,7 @@ def svg(accent: str, identity: Identity, *, mark: str | None = None) -> str:
       <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
     </filter>
   </defs>
-  <g filter="url(#shadow)">{pill}
+  <g filter="url(#shadow)">
     <path id="pin" d="{pin_path()}" fill="#ffffff"/>
     <path d="{pin_path(OUTLINE)}" fill="{accent}"/>
     {content}
@@ -150,8 +139,8 @@ def svg(accent: str, identity: Identity, *, mark: str | None = None) -> str:
 """
 
 
-def fallback_svg() -> str:
-    return svg(DEFAULT_ACCENT, FALLBACK_IDENTITY, mark="G")
+def fallback_svg(default: bytes | None = None) -> str:
+    return svg(DEFAULT_ACCENT, replace(FALLBACK_IDENTITY, avatar_png=default), mark="G")
 
 
 def sandbox_icons_dir(environ: dict[str, str] | None = None) -> Path:
@@ -281,6 +270,48 @@ def _store_theme(name: str, svg_text: str, wanted: str, env: dict[str, str]) -> 
     return written
 
 
+def default_avatar_path(environ: dict[str, str] | None = None) -> Path:
+    return store_root(environ) / "default-avatar.png"
+
+
+_DEFAULT_CACHE: dict[str, tuple[tuple, bytes | None]] = {}
+
+
+def default_avatar(environ: dict[str, str] | None = None) -> bytes | None:
+    """Validated default avatar, or None to use initials. Re-read when the file changes."""
+    path = default_avatar_path(environ)
+    key = str(path)
+    try:
+        info = path.lstat()
+    except OSError:
+        _DEFAULT_CACHE.pop(key, None)
+        return None
+    stamp = (info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    cached = _DEFAULT_CACHE.get(key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    result = None
+    try:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_AVATAR_BYTES:
+            raise ValueError("default avatar must be a regular image file of at most 256 KB")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            data = handle.read(MAX_AVATAR_BYTES + 1)
+        result = process_avatar(data)
+    except Exception as exc:
+        # A bad file must not break the cursor; fall back to initials.
+        logging.getLogger(__name__).warning("Ignoring default avatar %s: %s", path, exc)
+    _DEFAULT_CACHE[key] = (stamp, result)
+    return result
+
+
+def _with_default(identity: Identity, environ: dict[str, str]) -> Identity:
+    if identity.avatar_png:
+        return identity
+    default = default_avatar(environ)
+    return replace(identity, avatar_png=default) if default else identity
+
+
 def ensure_identity_theme(
     identity: Identity,
     *,
@@ -290,6 +321,7 @@ def ensure_identity_theme(
     env = os.environ if environ is None else environ
     # The identity cursor uses the fixed monochrome palette, not upstream's accent.
     accent = DEFAULT_ACCENT
+    identity = _with_default(identity, env)
     wanted = _theme_fingerprint(identity, accent)
     svg_text = svg(accent, identity)
     written = _store_theme(theme_name_for(identity), svg_text, wanted, env)
@@ -304,9 +336,35 @@ def ensure_identity_theme(
 
 def ensure_fallback_theme(environ: dict[str, str] | None = None) -> Path | None:
     env = os.environ if environ is None else environ
-    svg_text = fallback_svg()
+    svg_text = fallback_svg(default_avatar(env))
     wanted = hashlib.sha1((RENDER_VERSION + svg_text).encode("utf-8")).hexdigest()[:12]
     return _store_theme(FALLBACK_THEME, svg_text, wanted, env)
+
+
+def _sync_startup_theme(theme: str, env: dict[str, str]) -> None:
+    """Make the cursor upstream loads at sandbox start the same label-free pin."""
+    icons = sandbox_icons_dir(env)
+    target = icons / UPSTREAM_THEME / "cursors" / "default"
+    source = icons / theme / "cursors" / "default"
+    marker = target.parent / ".agentdesk-remote"
+    try:
+        if not target.is_file() or not source.is_file():
+            return
+        src = source.stat()
+        dst = target.stat()
+        current = f"{dst.st_ino}:{dst.st_size}:{dst.st_mtime_ns}"
+        wanted = f"{theme}|{src.st_ino}:{src.st_size}:{src.st_mtime_ns}"
+        if marker.is_file() and marker.read_text(encoding="utf-8") == f"{wanted}\n{current}":
+            return
+        tmp = target.parent / ".agentdesk-remote.tmp"
+        tmp.write_bytes(source.read_bytes())
+        tmp.replace(target)
+        dst = target.stat()
+        marker.write_text(
+            f"{wanted}\n{dst.st_ino}:{dst.st_size}:{dst.st_mtime_ns}", encoding="utf-8"
+        )
+    except OSError:
+        logging.getLogger(__name__).warning("Could not update the sandbox startup cursor")
 
 
 def apply_identity_cursor(
@@ -334,8 +392,14 @@ def apply_identity_cursor(
         result["reason"] = "refusing to change the host session cursor"
         result["instance"] = None
         return result
-    key = f"{signature}|{fingerprint(identity)}|{cursor_size(env)}"
+    key = f"{signature}|{fingerprint(identity)}|{cursor_size(env)}|{RENDER_VERSION}"
+    if identity is None or not identity.avatar_png:
+        default = default_avatar(env)
+        key += "|" + (hashlib.sha1(default).hexdigest() if default else "none")
     if not force and _LAST_APPLY.get("key") == key:
+        active = _LAST_APPLY.get("theme", "")
+        if active and active != UPSTREAM_THEME:
+            _sync_startup_theme(active, env)
         result["applied"] = True
         result["live"] = True
         result["reason"] = "already applied"
@@ -356,6 +420,9 @@ def apply_identity_cursor(
     result["theme"] = theme
     if ok:
         _LAST_APPLY["key"] = key
+        _LAST_APPLY["theme"] = theme
+        if theme != UPSTREAM_THEME:
+            _sync_startup_theme(theme, env)
     return result
 
 
@@ -363,7 +430,7 @@ def preview_svg(identity: Identity, out_path: str | Path, accent: str | None = N
     Path(out_path).write_text(svg(accent or DEFAULT_ACCENT, identity), encoding="utf-8")
 
 
-RENDER_VERSION = "cursor-v3-pin|"
+RENDER_VERSION = "cursor-v4-pin-only|"
 
 
 def _theme_fingerprint(identity: Identity, accent: str) -> str:

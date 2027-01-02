@@ -104,11 +104,13 @@ If `AGENTDESK_REMOTE_VISION_URL` points at an OpenAI-compatible `/chat/completio
 
 ## Bot identity
 
-Several assistants can share the sandbox one at a time. The nested cursor, viewer header, and action log show the active bot (`The Don: click 600,142`) instead of the global agentdesk `label`.
+Several assistants can share the sandbox one at a time. The nested cursor shows the active bot's avatar or the default avatar. The viewer header and action log show the active bot's name (`The Don: click 600,142`).
 
 Identity is stored on the laptop under `~/.local/share/agentdesk-remote/identities/<slug>/` and stays until it is changed or cleared. A connector can declare its name with the `X-Agent-Name` header on `/mcp`. The avatar is set once through the `identity` tool or the CLI.
 
-The cursor is a map pin: a circle filled with the bot's avatar (or its initials when there is no avatar), with a point toward the top-left. The tip is the click hotspot. The name is on a pill tucked under the pin, to its lower right. With no identity set, the pin shows a white G and the label "Grok Bot". agentdesk-remote writes a per-identity XCursor theme into the sandbox icon path and runs `hyprctl --instance <nested> setcursor <theme> <size>` against the nested Hyprland socket only. The host session cursor is left alone, and the nested desktop does not need a restart.
+The cursor is just a map pin, with no name tag: a circle filled with the bot's avatar, with a point toward the top-left. The tip is the click hotspot. agentdesk-remote writes a per-identity XCursor theme into the sandbox icon path and runs `hyprctl --instance <nested> setcursor <theme> <size>` against the nested Hyprland socket only. The host session cursor is left alone, and the nested desktop does not need a restart.
+
+Bots without an avatar, and the cursor used when no identity is set, show the default avatar from `~/.local/share/agentdesk-remote/default-avatar.png` (PNG, JPEG or WebP, at most 256 KB, validated like any other avatar). Changes to that file apply live. If the file is missing or invalid, the pin shows the bot's initials, or a white G when no identity is set.
 
 ```bash
 # On the laptop, including over SSH:

@@ -79,9 +79,14 @@ def test_default_avatar_applies_live_without_overriding_own_avatar(env):
     path.write_bytes(other)
     before = len(calls)
     assert image_of(apply(None)) == uri(process_avatar(other))
-    assert len(calls) == before + 1
+    assert len(calls) == before + 2
+    refresh, final = calls[-2:]
+    assert refresh[0] == final[0] == "nestedsig"
+    assert refresh[1] in {"AgentDesk-refresh-0", "AgentDesk-refresh-1"}
+    assert final[1] == ct.FALLBACK_THEME
+    assert stored(values, refresh[1]) == stored(values, ct.FALLBACK_THEME)
     apply(None)
-    assert len(calls) == before + 1
+    assert len(calls) == before + 2
 
     path.unlink()
     assert ">G</text>" in apply(None)

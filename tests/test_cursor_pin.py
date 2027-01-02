@@ -106,7 +106,9 @@ def test_clear_identity_uses_pin_fallback(tmp_path: Path, monkeypatch: pytest.Mo
     result = ct.apply_identity_cursor(None, environ=env, runtime=runtime, force=True)
     assert result["theme"] == ct.FALLBACK_THEME
     assert calls == [
+        ("nestedsig", "AgentDesk-refresh-0"),
         ("nestedsig", "AgentDesk-id-the-don"),
+        ("nestedsig", "AgentDesk-refresh-1"),
         ("nestedsig", ct.FALLBACK_THEME),
     ]
     stored = tmp_path / "data" / "agentdesk" / "icons" / ct.FALLBACK_THEME / "cursors" / "default"

@@ -18,7 +18,7 @@ def solid_jpeg(
     image = Image.new("RGB", (width, height), rgb)
     draw = ImageDraw.Draw(image)
     x = 8 + (tick * 7) % max(1, width - 24)
-    draw.rectangle((x, 16, x + 16, 32), fill=(255, 122, 26))
+    draw.rectangle((x, 16, x + 16, 32), fill=(255, 255, 255))
     draw.text((8, height - 20), f"agentdesk {tick}", fill=(220, 220, 230))
     out = io.BytesIO()
     image.save(out, format="JPEG", quality=70)
